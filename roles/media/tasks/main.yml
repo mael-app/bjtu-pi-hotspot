@@ -94,9 +94,9 @@
 
 - name: Bind qBittorrent to the tunnel again
   when: >-
-    media_qbt_conf.content is defined and
-    (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\Interface=wg0-mullvad$')
-    or (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\InterfaceName=wg0-mullvad$')
+    media_qbt_conf.content is defined and (
+      (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\Interface=wg0-mullvad$')
+      or (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\InterfaceName=wg0-mullvad$'))
   block:
     - name: Stop qBittorrent
       ansible.builtin.command: docker stop qbittorrent

@@ -94,6 +94,8 @@
         dev: "{{ storage_disk }}1"
         fstype: ext4
         opts: -L {{ storage_label }} -m 0
+      # In --check nothing was wiped: the module would see the old filesystem.
+      when: not ansible_check_mode
 
     - name: Wait for the label to show up
       ansible.builtin.command: udevadm settle

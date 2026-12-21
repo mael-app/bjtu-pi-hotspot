@@ -9,3 +9,4 @@
   args:
     chdir: "{{ media_dir }}"
   changed_when: true
+  when: not ansible_check_mode
