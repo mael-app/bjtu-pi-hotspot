@@ -98,6 +98,9 @@ networks:
     ipam:
       config:
         - subnet: {{ media_network_subnet }}
+          # Dynamic addresses (Jellyfin) from the upper half only: the fixed
+          # address of mullvad ({{ media_mullvad_ip }}) is never handed out.
+          ip_range: {{ media_network_dynamic_range }}
 
 secrets:
   mullvad_account:

@@ -39,6 +39,7 @@ docker_bridge_ip: 192.168.207.1/24
 docker_address_pool: 192.168.200.0/22
 media_network_subnet: 192.168.204.0/24
 media_mullvad_ip: 192.168.204.2
+media_network_dynamic_range: 192.168.204.128/25   # must not contain media_mullvad_ip
 # Mullvad account number read from .env (not committed); used for the first login only
 mullvad_account: "{{ lookup('ansible.builtin.ini', 'MULLVAD_ACCOUNT', file=playbook_dir ~ '/.env', type='properties') }}"
 mullvad_location: jp
