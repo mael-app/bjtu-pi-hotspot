@@ -25,6 +25,11 @@ reboot_check_time: "05:00"
 
 # --- Media stack: Docker, Mullvad, qBittorrent, Jellyfin (docs/plan-media-stack.md) ---
 media_enabled: true
+# Whole SSK USB key, from `ls -l /dev/disk/by-id/` on the Pi (not a -partN link).
+# First run on a new key: -e media_format_usb=true (ERASES it, ext4 label "media").
+media_usb_device: ""
+media_format_usb: false        # never true here: pass -e media_format_usb=true once
+media_root: /srv/media
 # Docker networks, kept away from the university LAN (172.29.94.0/23) and the hotspot
 docker_bridge_ip: 192.168.207.1/24
 docker_address_pool: 192.168.200.0/22

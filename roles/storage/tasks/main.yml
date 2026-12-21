@@ -1,0 +1,104 @@
+---
+# USB key for the media stack: ext4 labelled "media", mounted on media_root.
+# exFAT is not an option: no Unix permissions nor links, and Jellyfin's SQLite
+# database gets corrupted on it.
+
+- name: Check that the USB key is configured
+  ansible.builtin.assert:
+    that:
+      - media_usb_device is match('^/dev/disk/by-id/usb-')
+      - media_usb_device is not search('-part[0-9]+$')
+    fail_msg: >-
+      Set media_usb_device in group_vars/all.yml to the whole key
+      (/dev/disk/by-id/usb-..., without -partN): see `ls -l /dev/disk/by-id/` on the Pi.
+    quiet: true
+
+- name: Find the USB key
+  ansible.builtin.stat:
+    path: "{{ media_usb_device }}"
+    get_checksum: false
+  register: storage_usb
+  failed_when: not storage_usb.stat.exists
+  check_mode: false
+
+- name: Resolve the key's device
+  ansible.builtin.set_fact:
+    storage_disk: "/dev/{{ storage_usb.stat.lnk_source | basename }}"
+
+- name: Never touch anything but a USB disk
+  ansible.builtin.assert:
+    that: storage_disk is match('^/dev/sd[a-z]+$')
+    fail_msg: "{{ media_usb_device }} points to {{ storage_disk }}, which is not a USB disk."
+    quiet: true
+
+- name: Read the key and its partitions
+  ansible.builtin.command: lsblk --json --list --paths --output NAME,FSTYPE,LABEL,MOUNTPOINT {{ storage_disk }}
+  register: storage_lsblk
+  changed_when: false
+  check_mode: false
+
+- name: List the key's devices
+  ansible.builtin.set_fact:
+    storage_devices: "{{ (storage_lsblk.stdout | from_json).blockdevices }}"
+
+- name: Check whether the key is ready
+  ansible.builtin.set_fact:
+    storage_ready: >-
+      {{ storage_devices | selectattr('fstype', 'equalto', 'ext4')
+         | selectattr('label', 'equalto', storage_label) | list | length > 0 }}
+
+- name: Stop if the key needs formatting and the flag is not given
+  ansible.builtin.fail:
+    msg: >-
+      {{ media_usb_device }} is not ext4 labelled "{{ storage_label }}" (found:
+      {{ storage_devices | map(attribute='fstype') | select | join(', ') | default('nothing', true) }}).
+      Formatting ERASES the key: rerun with -e media_format_usb=true to do it.
+  when:
+    - not storage_ready
+    - not (media_format_usb | bool)
+
+- name: Format the key (ERASES it)
+  when:
+    - not storage_ready
+    - media_format_usb | bool
+  block:
+    - name: Check that nothing on the key is mounted
+      ansible.builtin.assert:
+        that: storage_devices | map(attribute='mountpoint') | select | list | length == 0
+        fail_msg: "Something on {{ storage_disk }} is mounted: unmount it first."
+        quiet: true
+
+    - name: Partitioning tools
+      ansible.builtin.apt:
+        name: parted
+        state: present
+
+    - name: Erase the old signatures
+      ansible.builtin.command: wipefs --all {{ (storage_devices | map(attribute='name') | reverse) | join(' ') }}
+      changed_when: true
+
+    - name: One partition over the whole key
+      community.general.parted:
+        device: "{{ storage_disk }}"
+        label: gpt
+        number: 1
+        name: "{{ storage_label }}"
+        state: present
+
+    - name: Create the ext4 filesystem
+      community.general.filesystem:
+        dev: "{{ storage_disk }}1"
+        fstype: ext4
+        opts: -L {{ storage_label }} -m 0
+
+    - name: Wait for the label to show up
+      ansible.builtin.command: udevadm settle
+      changed_when: false
+
+- name: Mount the key (fstab)
+  ansible.posix.mount:
+    path: "{{ media_root }}"
+    src: LABEL={{ storage_label }}
+    fstype: ext4
+    opts: nofail,noatime,x-systemd.device-timeout=10s
+    state: mounted
