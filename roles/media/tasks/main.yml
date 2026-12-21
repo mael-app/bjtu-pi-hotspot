@@ -159,7 +159,19 @@
     - media-watchdog.timer
   notify: Reload systemd for media
 
-- name: Reload systemd before starting the stack
+# Enabled before the handlers run: if the first `compose up` fails (no healthy
+# tunnel yet), the stack still comes up at boot and the watchdog still runs.
+- name: Enable the stack and the watchdog
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    daemon_reload: true
+  loop:
+    - media.service
+    - media-watchdog.timer
+  ignore_errors: "{{ ansible_check_mode }}"   # units not written yet in --check
+
+- name: Apply the changes before starting the stack
   ansible.builtin.meta: flush_handlers
 
 - name: Start the stack and the watchdog

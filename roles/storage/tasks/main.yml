@@ -85,6 +85,10 @@
         name: "{{ storage_label }}"
         state: present
 
+    - name: Wait for the partition to show up
+      ansible.builtin.command: udevadm settle
+      changed_when: false
+
     - name: Create the ext4 filesystem
       community.general.filesystem:
         dev: "{{ storage_disk }}1"
