@@ -3,6 +3,19 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
+- name: Check nginx
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  when: not ansible_check_mode
+
+# A restart, not a reload: a reload cannot move a listening socket from
+# 0.0.0.0:80 (the package's default site) to lan_ip:80 ("Address already in use").
+- name: Restart nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # Recreates only the containers whose configuration or image changed.
 - name: Apply the media stack
   ansible.builtin.command: docker compose up --detach --remove-orphans

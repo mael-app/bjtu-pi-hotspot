@@ -59,10 +59,12 @@
 
 qBittorrent **只通过 Mullvad** 下载，Jellyfin 用来播放。两者**只能从热点访问**：
 
-| 服务 | 地址 |
-|---|---|
-| qBittorrent | http://192.168.50.1:8080 |
-| Jellyfin | http://192.168.50.1:8096 |
+| 服务 | 地址 | 直接地址 |
+|---|---|---|
+| qBittorrent | http://torrent.lan | http://192.168.50.1:8080 |
+| Jellyfin | http://jellyfin.lan | http://192.168.50.1:8096 |
+
+这些名称由热点的 DNS（`lan_dns_names`）和热点地址 80 端口上的 nginx 提供。如果电脑的 VPN 接管了 DNS，它就不会向树莓派查询：请把名称加到它的 hosts 文件里（在 `/etc/hosts` 中加入 `192.168.50.1 jellyfin.lan torrent.lan`）。Jellyfin 客户端（电视、手机）的服务器地址填 `http://jellyfin.lan`。
 
 - Mullvad 官方客户端运行在单独的容器（`mullvad`）中：WireGuard 用 Shadowsocks 混淆，服务器在日本（`mullvad_location`），锁定模式（lockdown）作为断网保护。qBittorrent 只能使用这个容器的网络，并绑定到 `wg0-mullvad`。树莓派本身和热点都不走 VPN。
 - 数据保存在 U 盘上（`/srv/media`）：`downloads/`、`qbittorrent/`、`jellyfin/`、`mullvad/`。没有 U 盘时 Docker 不会启动：不会把文件下载到 SD 卡上。

@@ -5,6 +5,8 @@ lan_address: 192.168.50.1/24      # Pi address on the hotspot LAN (also the Ansi
 lan_subnet: 192.168.50.0/24       # Network of lan_address
 lan_ip: "{{ lan_address.split('/')[0] }}"
 lan_connection: hotspot-lan       # NetworkManager connection name for the LAN
+# Local names answered by the hotspot DNS (dnsmasq of NetworkManager), all on lan_ip
+lan_dns_names: "{{ [jellyfin_hostname, qbittorrent_hostname] if media_enabled | bool else [] }}"
 
 # --- System ---
 timezone: Asia/Shanghai
@@ -49,6 +51,9 @@ jellyfin_image: jellyfin/jellyfin:12.4.20261026-211555
 media_pull_on_pi: false          # true: the Pi pulls qBittorrent/Jellyfin itself
 qbittorrent_webui_port: 8080     # http://192.168.50.1:8080 (hotspot only)
 jellyfin_port: 8096              # http://192.168.50.1:8096 (hotspot only)
+# Names without a port (nginx on lan_ip:80, hotspot only)
+jellyfin_hostname: jellyfin.lan
+qbittorrent_hostname: torrent.lan
 media_mem_limits:
   mullvad: 128m
   qbittorrent: 512m

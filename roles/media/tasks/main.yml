@@ -119,6 +119,9 @@
         - Session\InterfaceName
       notify: Apply the media stack
 
+- name: Names without a port (nginx)
+  ansible.builtin.include_tasks: proxy.yml
+
 - name: Watchdog script
   ansible.builtin.copy:
     src: media-watchdog

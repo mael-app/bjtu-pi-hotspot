@@ -29,6 +29,9 @@ table inet rpi_guard {
 {% for port in ([ssh_port | int, ansible_port | int] | unique) %}
 		iifname "{{ lan_interface }}" tcp dport {{ port }} accept comment "SSH"
 {% endfor %}
+{% if media_enabled | default(false) %}
+		iifname "{{ lan_interface }}" tcp dport 80 accept comment "media names (nginx)"
+{% endif %}
 {% for port in firewall_extra_tcp_ports %}
 		tcp dport {{ port }} accept comment "extra tcp"
 {% endfor %}

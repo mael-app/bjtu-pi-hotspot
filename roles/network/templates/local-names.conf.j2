@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Local names answered by the hotspot DNS (dnsmasq started by NetworkManager)
+{% for name in lan_dns_names %}
+address=/{{ name }}/{{ lan_address.split('/')[0] }}
+{% endfor %}

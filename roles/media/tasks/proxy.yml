@@ -1,0 +1,56 @@
+---
+# nginx gives the services names without a port (see lan_dns_names).
+
+- name: Nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+    install_recommends: false
+
+- name: No default site (it listens on every address)
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify:
+    - Check nginx
+    - Restart nginx
+
+- name: Media site
+  ansible.builtin.template:
+    src: nginx-media.conf.j2
+    dest: /etc/nginx/conf.d/media.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Check nginx
+    - Restart nginx
+
+- name: Drop-in directory for nginx.service
+  ansible.builtin.file:
+    path: /etc/systemd/system/nginx.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# It listens on the hotspot address only: if it starts before that address
+# exists (boot), retry instead of staying down.
+- name: Restart nginx on failure
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nginx.service.d/restart.conf
+    content: |
+      [Service]
+      Restart=on-failure
+      RestartSec=10s
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for media
+
+- name: Enable nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"   # not installed yet in --check

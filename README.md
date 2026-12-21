@@ -59,10 +59,12 @@ Need to open more ports? Use `firewall_extra_tcp_ports` / `firewall_extra_udp_po
 
 qBittorrent downloads **only through Mullvad**, and Jellyfin plays the files. Both are reachable **from the hotspot only**:
 
-| Service | Address |
-|---|---|
-| qBittorrent | http://192.168.50.1:8080 |
-| Jellyfin | http://192.168.50.1:8096 |
+| Service | Address | Direct address |
+|---|---|---|
+| qBittorrent | http://torrent.lan | http://192.168.50.1:8080 |
+| Jellyfin | http://jellyfin.lan | http://192.168.50.1:8096 |
+
+The names come from the hotspot DNS (`lan_dns_names`) and nginx on port 80 of the hotspot address. A computer whose VPN takes over DNS does not ask the Pi: add the names to its hosts file (`192.168.50.1 jellyfin.lan torrent.lan` in `/etc/hosts`). The Jellyfin apps (TV, phone) take `http://jellyfin.lan` as server address.
 
 - Mullvad runs the official client in its own container (`mullvad`): WireGuard obfuscated with Shadowsocks, relay in Japan (`mullvad_location`), lockdown mode as kill switch. qBittorrent has no network but this container's, and is bound to `wg0-mullvad`. The host and the hotspot never use the VPN.
 - Data lives on the USB key (`/srv/media`): `downloads/`, `qbittorrent/`, `jellyfin/`, `mullvad/`. Docker does not start without the key: nothing is downloaded to the SD card.

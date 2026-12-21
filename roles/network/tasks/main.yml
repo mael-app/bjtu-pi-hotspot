@@ -15,5 +15,16 @@
     state: present
   notify: Activate the LAN connection
 
+# NetworkManager starts dnsmasq with --conf-dir on this directory: the
+# connection must be re-activated for a change to apply.
+- name: Local names on the hotspot DNS
+  ansible.builtin.template:
+    src: local-names.conf.j2
+    dest: /etc/NetworkManager/dnsmasq-shared.d/local-names.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Activate the LAN connection
+
 - name: Activate the LAN connection now
   ansible.builtin.meta: flush_handlers
