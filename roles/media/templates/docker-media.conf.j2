@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Docker restarts the containers by itself at boot: never before the USB key
+# is mounted (no downloads on the SD card).
+[Unit]
+RequiresMountsFor={{ media_root }}

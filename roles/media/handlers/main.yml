@@ -1,0 +1,11 @@
+---
+- name: Reload systemd for media
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# Recreates only the containers whose configuration or image changed.
+- name: Apply the media stack
+  ansible.builtin.command: docker compose up --detach --remove-orphans
+  args:
+    chdir: "{{ media_dir }}"
+  changed_when: true

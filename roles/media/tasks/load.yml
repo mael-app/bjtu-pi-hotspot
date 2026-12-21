@@ -1,0 +1,17 @@
+---
+- name: Send {{ media_image }}
+  ansible.builtin.copy:
+    src: "{{ media_cache_dir }}/{{ media_image | regex_replace('[/:]', '_') }}.tar"
+    dest: "{{ media_tmp_dir }}/image.tar"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Load {{ media_image }}
+  ansible.builtin.command: docker load --input {{ media_tmp_dir }}/image.tar
+  changed_when: true
+
+- name: Remove the archive from the Pi
+  ansible.builtin.file:
+    path: "{{ media_tmp_dir }}/image.tar"
+    state: absent

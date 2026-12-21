@@ -1,0 +1,104 @@
+# {{ ansible_managed }}
+# Media stack. qBittorrent only has the network of the mullvad container: it
+# never goes out but through the tunnel. Ports only on the hotspot address.
+name: media
+
+x-data: &data
+  type: bind
+  bind:
+    create_host_path: false   # key not mounted: the container does not start
+
+services:
+  mullvad:
+    image: {{ media_mullvad_image }}
+    container_name: mullvad
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: 1
+      net.ipv4.conf.all.arp_ignore: 2
+    environment:
+      MULLVAD_LOCATION: "{{ mullvad_location }}"
+      MULLVAD_LAN_ROUTES: "{{ lan_subnet }}"
+    secrets:
+      - mullvad_account
+    volumes:
+      - <<: *data
+        source: {{ media_root }}/mullvad/settings
+        target: /etc/mullvad-vpn
+      - <<: *data
+        source: {{ media_root }}/mullvad/cache
+        target: /var/cache/mullvad-vpn
+    tmpfs:
+      - /var/log/mullvad-vpn
+    ports:
+      - "{{ lan_ip }}:{{ qbittorrent_webui_port }}:{{ qbittorrent_webui_port }}"
+    networks:
+      media:
+        ipv4_address: {{ media_mullvad_ip }}
+    mem_limit: {{ media_mem_limits.mullvad }}
+    cpu_shares: 256
+
+  qbittorrent:
+    image: {{ qbittorrent_image }}
+    container_name: qbittorrent
+    restart: unless-stopped
+    network_mode: service:mullvad
+    depends_on:
+      mullvad:
+        condition: service_healthy
+        restart: true
+    environment:
+      PUID: "{{ media_uid }}"
+      PGID: "{{ media_gid }}"
+      TZ: "{{ timezone }}"
+      WEBUI_PORT: "{{ qbittorrent_webui_port }}"
+    volumes:
+      - <<: *data
+        source: {{ media_root }}/qbittorrent
+        target: /config
+      - <<: *data
+        source: {{ media_root }}/downloads
+        target: /downloads
+    mem_limit: {{ media_mem_limits.qbittorrent }}
+    cpu_shares: 256
+
+  jellyfin:
+    image: {{ jellyfin_image }}
+    container_name: jellyfin
+    restart: unless-stopped
+    user: "{{ media_uid }}:{{ media_gid }}"
+    environment:
+      TZ: "{{ timezone }}"
+    volumes:
+      - <<: *data
+        source: {{ media_root }}/jellyfin/config
+        target: /config
+      - <<: *data
+        source: {{ media_root }}/jellyfin/cache
+        target: /cache
+      - <<: *data
+        source: {{ media_root }}/downloads
+        target: /media
+        read_only: true
+    ports:
+      - "{{ lan_ip }}:{{ jellyfin_port }}:8096"
+    networks:
+      - media
+    mem_limit: {{ media_mem_limits.jellyfin }}
+    cpu_shares: 512
+
+networks:
+  media:
+    driver_opts:
+      com.docker.network.bridge.name: br-media
+    ipam:
+      config:
+        - subnet: {{ media_network_subnet }}
+
+secrets:
+  mullvad_account:
+    file: {{ media_dir }}/mullvad_account

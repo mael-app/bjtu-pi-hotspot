@@ -46,6 +46,11 @@ table inet rpi_guard {
 
 		iifname "{{ wan_interface }}" oifname "docker0" ct state new drop
 		iifname "{{ wan_interface }}" oifname "br-*" ct state new drop
+
+		# The mullvad container (qBittorrent's network) only goes out to the
+		# Internet. Its "allow LAN" also covers the university LAN (private
+		# ranges), which would bypass the tunnel while it is down.
+		ip saddr {{ media_mullvad_ip }} oifname "{{ wan_interface }}" ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } drop
 	}
 {% endif %}
 }

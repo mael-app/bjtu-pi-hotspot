@@ -2,6 +2,8 @@
 wan_interface: eth0              # University Ethernet (captive portal)
 lan_interface: eth1              # To the TP-Link hotspot
 lan_address: 192.168.50.1/24      # Pi address on the hotspot LAN (also the Ansible target)
+lan_subnet: 192.168.50.0/24       # Network of lan_address
+lan_ip: "{{ lan_address.split('/')[0] }}"
 lan_connection: hotspot-lan       # NetworkManager connection name for the LAN
 
 # --- System ---
@@ -30,6 +32,23 @@ media_enabled: true
 media_usb_device: ""
 media_format_usb: false        # never true here: pass -e media_format_usb=true once
 media_root: /srv/media
+media_uid: 2000
+media_gid: 2000
 # Docker networks, kept away from the university LAN (172.29.94.0/23) and the hotspot
 docker_bridge_ip: 192.168.207.1/24
 docker_address_pool: 192.168.200.0/22
+media_network_subnet: 192.168.204.0/24
+media_mullvad_ip: 192.168.204.2
+# Mullvad account number read from .env (not committed); used for the first login only
+mullvad_account: "{{ lookup('ansible.builtin.ini', 'MULLVAD_ACCOUNT', file=playbook_dir ~ '/.env', type='properties') }}"
+mullvad_location: jp
+# Pinned images: change the version and rerun the playbook to update
+qbittorrent_image: lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls495
+jellyfin_image: jellyfin/jellyfin:12.4.20261026-211555
+media_pull_on_pi: false          # true: the Pi pulls qBittorrent/Jellyfin itself
+qbittorrent_webui_port: 8080     # http://192.168.50.1:8080 (hotspot only)
+jellyfin_port: 8096              # http://192.168.50.1:8096 (hotspot only)
+media_mem_limits:
+  mullvad: 128m
+  qbittorrent: 512m
+  jellyfin: 1g

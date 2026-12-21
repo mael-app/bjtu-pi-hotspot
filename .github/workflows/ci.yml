@@ -36,4 +36,5 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck roles/bjtu_login/files/bjtu-login \
-            roles/media/files/mullvad/entrypoint.sh
+            roles/media/files/mullvad/entrypoint.sh \
+            roles/media/files/media-watchdog

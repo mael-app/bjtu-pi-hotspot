@@ -1,0 +1,12 @@
+---
+media_dir: /opt/media
+media_tmp_dir: "{{ media_root }}/tmp"             # image archives, on the key (not the SD card)
+media_cache_dir: "{{ playbook_dir }}/.cache/images"  # on the laptop, gitignored
+# Tag of the image built from files/mullvad: changes with its content.
+media_mullvad_image: >-
+  local/mullvad:{{ ((lookup('ansible.builtin.file', role_path ~ '/files/mullvad/Dockerfile')
+  ~ lookup('ansible.builtin.file', role_path ~ '/files/mullvad/entrypoint.sh')) | hash('sha256'))[:12] }}
+media_images:
+  - "{{ media_mullvad_image }}"
+  - "{{ qbittorrent_image }}"
+  - "{{ jellyfin_image }}"

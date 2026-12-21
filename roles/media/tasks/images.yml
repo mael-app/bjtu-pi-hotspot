@@ -1,0 +1,91 @@
+---
+# Images are built or pulled on the laptop (arm64, like the Pi: no emulation),
+# then sent with docker save / docker load. The Pi never reaches a registry,
+# unless media_pull_on_pi is true (qBittorrent and Jellyfin only).
+
+- name: Images already on the Pi
+  ansible.builtin.command: docker image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{ item }}
+  loop: "{{ media_images }}"
+  register: media_on_pi
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: List the images the Pi is missing
+  ansible.builtin.set_fact:
+    media_missing: "{{ media_on_pi.results | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: Prepare and send the missing images
+  when: media_missing | length > 0 and not ansible_check_mode
+  block:
+    - name: Pull on the Pi
+      ansible.builtin.command: docker pull {{ item }}
+      loop: "{{ media_missing | reject('equalto', media_mullvad_image) | list }}"
+      changed_when: true
+      when: media_pull_on_pi | bool
+
+    - name: Images to send from the laptop
+      ansible.builtin.set_fact:
+        media_to_send: >-
+          {{ [media_mullvad_image] | intersect(media_missing) if (media_pull_on_pi | bool)
+             else media_missing }}
+
+    - name: Laptop side
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: media_to_send | length > 0
+      block:
+        - name: Check Docker on the laptop
+          ansible.builtin.command: docker info --format '{{ "{{" }}.Architecture{{ "}}" }}'
+          register: media_local_docker
+          changed_when: false
+          failed_when: media_local_docker.rc != 0
+          # Docker Desktop, OrbStack or colima must be running on the laptop.
+
+        - name: Build the mullvad image
+          ansible.builtin.command: >-
+            docker build --platform linux/arm64 --tag {{ media_mullvad_image }}
+            {{ role_path }}/files/mullvad
+          changed_when: true
+          when: media_mullvad_image in media_to_send
+
+        - name: Pull qBittorrent and Jellyfin
+          ansible.builtin.command: docker pull --platform linux/arm64 {{ item }}
+          loop: "{{ media_to_send | reject('equalto', media_mullvad_image) | list }}"
+          changed_when: true
+
+        - name: Archive directory on the laptop
+          ansible.builtin.file:
+            path: "{{ media_cache_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: Save the images
+          ansible.builtin.command: >-
+            docker save --platform linux/arm64
+            --output {{ media_cache_dir }}/{{ item | regex_replace('[/:]', '_') }}.tar {{ item }}
+          loop: "{{ media_to_send }}"
+          changed_when: true
+
+    - name: Archive directory on the Pi (USB key)
+      ansible.builtin.file:
+        path: "{{ media_tmp_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Send, load and remove each archive
+      ansible.builtin.include_tasks: load.yml
+      loop: "{{ media_to_send }}"
+      loop_control:
+        loop_var: media_image
+
+    - name: Remove the archives from the laptop
+      ansible.builtin.file:
+        path: "{{ media_cache_dir }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      run_once: true

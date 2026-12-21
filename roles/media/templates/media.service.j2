@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Media stack (Mullvad, qBittorrent, Jellyfin)
+Requires=docker.service
+After=docker.service docker-hotspot.service
+PartOf=docker.service
+RequiresMountsFor={{ media_root }}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ media_dir }}
+ExecStart=/usr/bin/docker compose up --detach --remove-orphans
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,42 @@
+#!/bin/bash
+# Keeps qBittorrent inside the network namespace of the mullvad container.
+# When Docker restarts mullvad on its own, qBittorrent stays in the old
+# namespace: no leak (no interface left but lo), but no network either.
+# Run by media-watchdog.timer. Exit codes: 0 nothing to do or fixed, 1 error.
+set -euo pipefail
+
+cd /opt/media
+
+netns() {
+    local pid
+    pid=$(docker inspect --format '{{.State.Pid}}' "$1" 2>/dev/null) || return 1
+    [[ $pid != 0 ]] || return 1
+    readlink "/proc/$pid/ns/net"
+}
+
+if ! tunnel=$(netns mullvad); then
+    echo "mullvad is not running: nothing to do."
+    exit 0
+fi
+health=$(docker inspect --format '{{.State.Health.Status}}' mullvad)
+if [[ $health != healthy ]]; then
+    echo "mullvad is $health: waiting for the tunnel."
+    exit 0
+fi
+
+# A qBittorrent stopped on purpose (exited) is left alone. "created" means
+# compose gave up waiting for a healthy tunnel (e.g. at boot): start it now.
+state=$(docker inspect --format '{{.State.Status}}' qbittorrent 2>/dev/null || echo missing)
+case $state in
+    missing | created)
+        echo "qbittorrent is $state: starting it."
+        docker compose up --detach --no-deps qbittorrent
+        ;;
+    running)
+        torrent=$(netns qbittorrent)
+        if [[ $torrent != "$tunnel" ]]; then
+            echo "qbittorrent lost the tunnel's network namespace: recreating it."
+            docker compose up --detach --no-deps --force-recreate qbittorrent
+        fi
+        ;;
+esac

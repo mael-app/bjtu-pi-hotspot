@@ -1,0 +1,173 @@
+---
+# Media stack: Mullvad (official client, Shadowsocks, lockdown) + qBittorrent
+# in its network namespace + Jellyfin. Hotspot only. See docs/plan-media-stack.md.
+
+- name: Media user (owns the downloads and the qBittorrent/Jellyfin data)
+  ansible.builtin.group:
+    name: media
+    gid: "{{ media_gid }}"
+    system: true
+
+- name: Media user account
+  ansible.builtin.user:
+    name: media
+    uid: "{{ media_uid }}"
+    group: media
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Check that the USB key is mounted
+  ansible.builtin.command: findmnt --noheadings --mountpoint {{ media_root }} --output FSTYPE
+  register: media_mount
+  changed_when: false
+  check_mode: false
+  failed_when: media_mount.stdout | trim != 'ext4'
+  when: not ansible_check_mode
+
+- name: Data directories on the key
+  ansible.builtin.file:
+    path: "{{ media_root }}/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: downloads, owner: media, mode: "0755" }
+    - { path: downloads/incomplete, owner: media, mode: "0755" }
+    - { path: qbittorrent, owner: media, mode: "0750" }
+    - { path: qbittorrent/qBittorrent, owner: media, mode: "0750" }
+    - { path: jellyfin, owner: media, mode: "0750" }
+    - { path: jellyfin/config, owner: media, mode: "0750" }
+    - { path: jellyfin/cache, owner: media, mode: "0750" }
+    - { path: mullvad, owner: root, mode: "0700" }
+    - { path: mullvad/settings, owner: root, mode: "0700" }
+    - { path: mullvad/cache, owner: root, mode: "0700" }
+
+- name: Stack directory
+  ansible.builtin.file:
+    path: "{{ media_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Mullvad account number (read once, for the first login)
+  ansible.builtin.copy:
+    dest: "{{ media_dir }}/mullvad_account"
+    content: "{{ mullvad_account }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Images
+  ansible.builtin.include_tasks: images.yml
+
+- name: Compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ media_dir }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: docker compose --file %s config --quiet
+  notify: Apply the media stack
+
+# qBittorrent rewrites its configuration: seeded once, then only the tunnel
+# binding is enforced, with qBittorrent stopped (it would overwrite it on exit).
+- name: First qBittorrent configuration
+  ansible.builtin.template:
+    src: qBittorrent.conf.j2
+    dest: "{{ media_root }}/qbittorrent/qBittorrent/qBittorrent.conf"
+    owner: media
+    group: media
+    mode: "0640"
+    force: false
+
+- name: Read the qBittorrent configuration
+  ansible.builtin.slurp:
+    src: "{{ media_root }}/qbittorrent/qBittorrent/qBittorrent.conf"
+  register: media_qbt_conf
+  check_mode: false
+  failed_when: false   # not written yet in --check on a fresh Pi
+
+- name: Bind qBittorrent to the tunnel again
+  when: >-
+    media_qbt_conf.content is defined and
+    (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\Interface=wg0-mullvad$')
+    or (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\InterfaceName=wg0-mullvad$')
+  block:
+    - name: Stop qBittorrent
+      ansible.builtin.command: docker stop qbittorrent
+      register: media_qbt_stop
+      changed_when: media_qbt_stop.rc == 0
+      failed_when: false
+
+    - name: Tunnel interface in qBittorrent.conf
+      community.general.ini_file:
+        path: "{{ media_root }}/qbittorrent/qBittorrent/qBittorrent.conf"
+        section: BitTorrent
+        option: "{{ item }}"
+        value: wg0-mullvad
+        no_extra_spaces: true
+        owner: media
+        group: media
+        mode: "0640"
+      loop:
+        - Session\Interface
+        - Session\InterfaceName
+      notify: Apply the media stack
+
+- name: Watchdog script
+  ansible.builtin.copy:
+    src: media-watchdog
+    dest: /usr/local/bin/media-watchdog
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker waits for the USB key
+  block:
+    - name: Drop-in directory for docker.service
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Docker drop-in
+      ansible.builtin.template:
+        src: docker-media.conf.j2
+        dest: /etc/systemd/system/docker.service.d/media.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload systemd for media
+
+- name: Systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - media.service
+    - media-watchdog.service
+    - media-watchdog.timer
+  notify: Reload systemd for media
+
+- name: Reload systemd before starting the stack
+  ansible.builtin.meta: flush_handlers
+
+- name: Start the stack and the watchdog
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - media.service
+    - media-watchdog.timer
+  ignore_errors: "{{ ansible_check_mode }}"   # units not written yet in --check
