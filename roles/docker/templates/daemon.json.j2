@@ -1,0 +1,11 @@
+{
+  "bip": "{{ docker_bridge_ip }}",
+  "default-address-pools": [
+    { "base": "{{ docker_address_pool }}", "size": 24 }
+  ],
+  "ipv6": false,
+  "ip6tables": false,
+  "userland-proxy": false,
+  "log-driver": "local",
+  "log-opts": { "max-size": "5m", "max-file": "2" }
+}

@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+# Keeps the hotspot ({{ lan_interface }} <-> {{ wan_interface }}) forwarded when Docker
+# sets the FORWARD policy to DROP. Re-applied each time Docker (re)starts.
+[Unit]
+Description=Accept hotspot forwarding in Docker's DOCKER-USER chain
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i {{ lan_interface }} -o {{ wan_interface }} -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i {{ lan_interface }} -o {{ wan_interface }} -j ACCEPT'
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i {{ wan_interface }} -o {{ lan_interface }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i {{ wan_interface }} -o {{ lan_interface }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
+
+[Install]
+WantedBy=docker.service

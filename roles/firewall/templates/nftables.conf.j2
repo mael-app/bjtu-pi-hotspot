@@ -36,4 +36,16 @@ table inet rpi_guard {
 		udp dport {{ port }} accept comment "extra udp"
 {% endfor %}
 	}
+{% if media_enabled | default(false) %}
+
+	# Docker publishes ports through forward, not input: nothing new comes in from
+	# {{ wan_interface }} (university LAN, public IPv6) to the containers, whatever
+	# address a port is bound to.
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+
+		iifname "{{ wan_interface }}" oifname "docker0" ct state new drop
+		iifname "{{ wan_interface }}" oifname "br-*" ct state new drop
+	}
+{% endif %}
 }

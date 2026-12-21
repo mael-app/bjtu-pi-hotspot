@@ -52,10 +52,11 @@ ne passent jamais par le VPN, et Mullvad ne modifie pas le pare-feu de l'hôte.
    `DOCKER-USER` qui accepte eth1 ↔ eth0.
 2. **eth0 a une IPv6 publique** et les ports publiés par Docker passent par `forward`,
    pas par `input` : la table `rpi_guard` actuelle ne les protège pas.
-3. **unattended-upgrades** n'autorise aujourd'hui que `${distro_codename}-updates` et la
-   Raspberry Pi Foundation (`roles/autoupdate/tasks/main.yml`), pas les mises à jour de
-   sécurité Debian (`${distro_codename}-security`). Pour que Docker (et le reste) reçoive
-   ses correctifs de sécurité, il faut ajouter cette origine.
+3. ~~unattended-upgrades n'autorise pas les mises à jour de sécurité Debian~~ : faux.
+   `52auto-upgrades-local` s'ajoute aux listes de `50unattended-upgrades` (Debian), qui
+   autorise déjà `${distro_codename}` et `${distro_codename}-security` (vérifié avec
+   `apt-config dump` sur le Pi). Docker (`docker.io`, dépôt Debian) reçoit donc ses
+   correctifs sans rien changer.
 4. Les journaux sont en RAM pour épargner la carte SD : Docker et les torrents doivent
    suivre la même logique (journaux Docker limités, données sur la clé USB).
 5. **Le réseau de l'université est en 172.29.94.0/23**, dans la plage par défaut de Docker
@@ -123,7 +124,6 @@ Ce que le prototype a appris, et que l'implémentation reprend :
   pilote de journaux `local` avec taille limitée.
 - Règle `DOCKER-USER` : accepter eth1 → eth0 et le retour établi (protège le hotspot).
 - `data-root` reste sur la carte SD (images uniquement) ; toutes les données vont sur la clé.
-- Ajouter `${distro_codename}-security` aux origines d'unattended-upgrades.
 - Test : Internet depuis le hotspot avant **et** après le démarrage de Docker.
 
 ### 3. Stockage — clé SSK 128 Go

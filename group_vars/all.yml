@@ -22,3 +22,9 @@ bjtu_check_interval: 2min
 apt_update_time: "03:00"
 apt_upgrade_time: "04:00"
 reboot_check_time: "05:00"
+
+# --- Media stack: Docker, Mullvad, qBittorrent, Jellyfin (docs/plan-media-stack.md) ---
+media_enabled: true
+# Docker networks, kept away from the university LAN (172.29.94.0/23) and the hotspot
+docker_bridge_ip: 192.168.207.1/24
+docker_address_pool: 192.168.200.0/22

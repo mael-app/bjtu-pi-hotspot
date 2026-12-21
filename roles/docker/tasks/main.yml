@@ -1,0 +1,86 @@
+---
+# Docker from the Debian / Raspberry Pi OS repositories (no third-party or
+# Chinese mirror). Images come from the laptop (media role), so this host
+# never needs to reach a registry.
+#
+# The configuration goes in BEFORE the packages: Docker starts for the first
+# time with it, and the hotspot is never cut.
+
+- name: Docker configuration directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker daemon configuration
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart docker
+
+# Docker may set the iptables FORWARD policy to DROP. With nftables a packet
+# dropped by any forward chain is dropped, so the hotspot NAT of NetworkManager
+# would stop working: accept it in DOCKER-USER, each time Docker starts.
+- name: Hotspot forwarding through Docker's FORWARD chain
+  ansible.builtin.template:
+    src: docker-hotspot.service.j2
+    dest: /etc/systemd/system/docker-hotspot.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for docker
+    - Restart docker-hotspot
+
+- name: Reload systemd before enabling the hotspot rules
+  ansible.builtin.meta: flush_handlers
+
+# Pulled in by docker.service (WantedBy), so it also runs on the first start.
+- name: Enable the hotspot rules
+  ansible.builtin.systemd_service:
+    name: docker-hotspot.service
+    enabled: true
+  ignore_errors: "{{ ansible_check_mode }}"   # unit not written yet in --check
+
+- name: Docker packages
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose   # Compose v2 plugin on trixie: `docker compose`
+      - iptables
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# The Raspberry Pi kernel ships with the memory cgroup off: without it Docker
+# ignores mem_limit. Applied at the next reboot (nightly conditional reboot).
+- name: Enable the memory cgroup on the kernel command line
+  ansible.builtin.replace:
+    path: /boot/firmware/cmdline.txt
+    regexp: '^(?!.*\bcgroup_enable=memory\b)(.*\S)\s*$'
+    replace: '\1 cgroup_enable=memory'
+  notify: Schedule a reboot
+
+- name: Start Docker and the hotspot rules
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - docker.service
+    - docker-hotspot.service
+  ignore_errors: "{{ ansible_check_mode }}"   # Docker not installed yet in --check
+
+- name: Apply a changed Docker configuration now
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that the hotspot is still forwarded
+  ansible.builtin.command: >-
+    iptables -C DOCKER-USER -i {{ lan_interface }} -o {{ wan_interface }} -j ACCEPT
+  changed_when: false
+  when: not ansible_check_mode
