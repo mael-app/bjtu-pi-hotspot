@@ -34,4 +34,6 @@ jobs:
         run: ansible-lint
 
       - name: shellcheck
-        run: shellcheck roles/bjtu_login/files/bjtu-login
+        run: |
+          shellcheck roles/bjtu_login/files/bjtu-login \
+            roles/media/files/mullvad/entrypoint.sh
