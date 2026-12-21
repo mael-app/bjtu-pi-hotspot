@@ -1,3 +1,12 @@
+# An empty .env would overwrite the credentials on the Pi and break the login.
+- name: Check the portal credentials (.env)
+  ansible.builtin.assert:
+    that:
+      - bjtu_username | string | length > 0
+      - bjtu_password | string | length > 0
+    fail_msg: BJTU_USERNAME and BJTU_PASSWORD must be filled in .env.
+    quiet: true
+
 - name: Install credentials (/etc/bjtu-login.env)
   ansible.builtin.template:
     src: bjtu-login.env.j2
