@@ -14,6 +14,7 @@
 
 1. 安装 `ansible-core`。
 2. 安装所需集合：`ansible-galaxy collection install community.general ansible.posix`
+3. 如需[媒体服务](#媒体服务)：电脑上要运行 Docker（Docker Desktop、OrbStack 或 colima），并且网络能访问 Docker Hub、`lscr.io` 和 `cdn.mullvad.net`（在中国需通过 VPN）。镜像在电脑上按 `linux/arm64` 构建和下载，再复制到树莓派：Apple Silicon 上原生运行，其他电脑上需模拟（较慢）。
 
 ## 部署一台全新的树莓派
 
@@ -27,6 +28,7 @@
 4. eth0 接校园网，eth1（USB 网卡）接 TP-Link，启动树莓派，电脑连上 TP-Link 的 Wi-Fi。树莓派地址为 `192.168.50.1`。此时还没有外网（尚未通过认证）：请先关闭电脑上的 VPN。
 5. `cp .env.example .env`，然后填写 `BJTU_USERNAME` 和 `BJTU_PASSWORD`。
    `.env` 已被 git 忽略，保存校园网账号密码，会被复制到树莓派的 `/etc/bjtu-login.env`（权限 0600）。
+   如需媒体服务，还要填写 `MULLVAD_ACCOUNT`（复制到 `/opt/media/mullvad_account`，权限 0600）。
 6. `inventory/hosts.yml` 已指向 `192.168.50.1`，无需修改。
 7. 第一次运行（默认 SSH 端口 22）：
    ```
@@ -47,8 +49,40 @@
 | `base` | 时区、基础软件包，关闭不用的服务（avahi、蓝牙、Wi-Fi 无线），硬件看门狗，日志保存在内存中以保护 SD 卡 |
 | `network` | 只管理 eth1：NetworkManager 连接 `lan_connection`（`hotspot-lan`），地址 `lan_address`（192.168.50.1/24），共享模式（NAT + DHCP/DNS）。eth0 保持 NetworkManager 默认的 DHCP。 |
 | `firewall` | nftables 入站规则（表 `rpi_guard`）：热点客户端只能使用 DHCP、DNS 和 SSH；eth0 上不开放任何端口（包括 SSH，因为它有公网 IPv6）；可选额外端口。另有针对 SSH 的 fail2ban |
+| `docker` | 从 Debian 软件源安装 Docker 和 Compose。Docker 网络避开校园网网段，限制日志大小，不启用 IPv6。`DOCKER-USER` 规则保证热点转发不受影响。开启内存 cgroup（下次重启生效）。 |
+| `storage` | U 盘：ext4 格式，卷标 `media`，挂载到 `/srv/media`。只有加上 `-e media_format_usb=true` 才会格式化。 |
+| `media` | 用 Docker Compose 运行 Mullvad、qBittorrent 和 Jellyfin（`/opt/media`），由 `media.service` 启动。见[媒体服务](#媒体服务)。 |
 | `autoupdate` | 夜间自动安装更新（unattended-upgrades），仅在需要时重启 |
 | `ssh` | 端口 22422，仅允许密钥登录。root 的 `authorized_keys` 完全由本地 `authorized_keys` 文件管理。最后执行。 |
+
+## 媒体服务
+
+qBittorrent **只通过 Mullvad** 下载，Jellyfin 用来播放。两者**只能从热点访问**：
+
+| 服务 | 地址 |
+|---|---|
+| qBittorrent | http://192.168.50.1:8080 |
+| Jellyfin | http://192.168.50.1:8096 |
+
+- Mullvad 官方客户端运行在单独的容器（`mullvad`）中：WireGuard 用 Shadowsocks 混淆，服务器在日本（`mullvad_location`），锁定模式（lockdown）作为断网保护。qBittorrent 只能使用这个容器的网络，并绑定到 `wg0-mullvad`。树莓派本身和热点都不走 VPN。
+- 数据保存在 U 盘上（`/srv/media`）：`downloads/`、`qbittorrent/`、`jellyfin/`、`mullvad/`。没有 U 盘时 Docker 不会启动：不会把文件下载到 SD 卡上。
+- 内存上限：Mullvad 128 MB，qBittorrent 512 MB，Jellyfin 1 GB。不转码（树莓派 4 在 Jellyfin 中没有硬件加速）：只能直接播放。
+- 树莓派占用 Mullvad 账号 5 个设备名额中的 1 个，重启后不变。
+
+第一次部署（插上 SSK U 盘）：
+
+1. 找到 U 盘：在树莓派上运行 `ls -l /dev/disk/by-id/ | grep usb`，把整盘的链接（不带 `-partN`）填到 `group_vars/all.yml` 的 `media_usb_device`。
+2. 如果 U 盘还不是卷标为 `media` 的 ext4，就格式化它（**会清空 U 盘**）：
+   ```
+   ansible-playbook site.yml -e media_format_usb=true
+   ```
+   不加这个参数时，U 盘没准备好 playbook 就会停止。
+3. qBittorrent：第一次的密码是临时密码，在 `docker logs qbittorrent` 中查看。然后在 *工具 > 选项 > Web UI* 中设置自己的密码。
+4. Jellyfin：创建管理员账号，添加媒体库 `/media`（即下载目录，只读），并在每个用户的设置中关闭转码。
+
+更新镜像：在 `group_vars/all.yml`（qBittorrent、Jellyfin）或 `roles/media/files/mullvad/Dockerfile`（Mullvad）中修改版本，然后重新运行 playbook。不会自动更新。
+
+设置 `media_enabled: false` 可只部署网关。
 
 ## 夜间计划
 
@@ -66,6 +100,11 @@
 - 查看定时器：`systemctl list-timers`
 - 手动触发登录：`systemctl start bjtu-login`
 - 运行前预览改动：`ansible-playbook site.yml --check --diff`
+- 媒体服务：`systemctl status media`、`docker ps`、`docker logs mullvad`
+- 隧道：`docker exec mullvad mullvad status`（Connected、Shadowsocks、日本）
+- qBittorrent 的出口 IP：`docker exec qbittorrent curl -s https://am.i.mullvad.net/json`（`"mullvad_exit_ip":true`）
+- `docker logs mullvad` 中出现 "too many devices"：在 mullvad.net 上删除一个旧设备。容器每 10 分钟重试一次。
+- qBittorrent 看门狗：`journalctl -u media-watchdog`
 
 ## 许可证
 

@@ -14,6 +14,7 @@ University --> [eth0  Raspberry Pi  eth1] --> TP-Link --> devices
 
 1. `ansible-core` installed.
 2. Collections: `ansible-galaxy collection install community.general ansible.posix`
+3. For the [media stack](#media-stack): Docker running on the laptop (Docker Desktop, OrbStack or colima), with an Internet access that reaches Docker Hub, `lscr.io` and `cdn.mullvad.net` (from China: through a VPN). The images are built and pulled there for `linux/arm64`, then copied to the Pi: native on Apple Silicon, emulated (slow) elsewhere.
 
 ## Set up a fresh Pi
 
@@ -27,6 +28,7 @@ University --> [eth0  Raspberry Pi  eth1] --> TP-Link --> devices
 4. Plug eth0 into the university network and eth1 (USB adapter) into the TP-Link, boot the Pi, and connect the laptop to the TP-Link wifi. The Pi is at `192.168.50.1`. There is no Internet yet (portal not passed): turn off any VPN on the laptop.
 5. `cp .env.example .env`, then fill in `BJTU_USERNAME` and `BJTU_PASSWORD`.
    `.env` is gitignored and holds the portal credentials. It is copied to the Pi as `/etc/bjtu-login.env` (mode 0600).
+   For the media stack, also fill in `MULLVAD_ACCOUNT` (copied to `/opt/media/mullvad_account`, mode 0600).
 6. `inventory/hosts.yml` already targets `192.168.50.1`: nothing to change.
 7. First run (default SSH port 22):
    ```
@@ -47,8 +49,40 @@ Need to open more ports? Use `firewall_extra_tcp_ports` / `firewall_extra_udp_po
 | `base` | Timezone, base packages, disables unused services (avahi, Bluetooth, Wi-Fi radios), hardware watchdog, logs kept in RAM to spare the SD card |
 | `network` | Manages only eth1: NetworkManager connection `lan_connection` (`hotspot-lan`), `lan_address` (192.168.50.1/24), shared mode (NAT + DHCP/DNS). eth0 is left on NetworkManager's default DHCP. |
 | `firewall` | nftables inbound rules (table `rpi_guard`): hotspot clients get DHCP, DNS and SSH only; nothing is open on eth0 (SSH included, it has a public IPv6); extra ports optional. Plus fail2ban for SSH |
+| `docker` | Docker and Compose from the Debian repositories. Docker networks kept out of the university LAN, logs capped, no IPv6. A `DOCKER-USER` rule keeps the hotspot forwarded. Turns the memory cgroup on (next reboot). |
+| `storage` | The USB key, ext4 labelled `media`, mounted on `/srv/media`. Formats it only with `-e media_format_usb=true`. |
+| `media` | Mullvad, qBittorrent and Jellyfin with Docker Compose (`/opt/media`), started by `media.service`. See [Media stack](#media-stack). |
 | `autoupdate` | Nightly unattended-upgrades, reboot only if required |
 | `ssh` | Port 22422, key-only. Root `authorized_keys` is managed exclusively from the local `authorized_keys` file. Runs last. |
+
+## Media stack
+
+qBittorrent downloads **only through Mullvad**, and Jellyfin plays the files. Both are reachable **from the hotspot only**:
+
+| Service | Address |
+|---|---|
+| qBittorrent | http://192.168.50.1:8080 |
+| Jellyfin | http://192.168.50.1:8096 |
+
+- Mullvad runs the official client in its own container (`mullvad`): WireGuard obfuscated with Shadowsocks, relay in Japan (`mullvad_location`), lockdown mode as kill switch. qBittorrent has no network but this container's, and is bound to `wg0-mullvad`. The host and the hotspot never use the VPN.
+- Data lives on the USB key (`/srv/media`): `downloads/`, `qbittorrent/`, `jellyfin/`, `mullvad/`. Docker does not start without the key: nothing is downloaded to the SD card.
+- Memory caps: Mullvad 128 MB, qBittorrent 512 MB, Jellyfin 1 GB. No transcoding (the Pi 4 has no hardware acceleration in Jellyfin): direct play only.
+- The Pi uses 1 of the 5 devices of the Mullvad account, kept across reboots.
+
+First deployment, with the SSK key plugged in:
+
+1. Find the key: `ls -l /dev/disk/by-id/ | grep usb` on the Pi, and put the whole-disk link (without `-partN`) in `media_usb_device` (`group_vars/all.yml`).
+2. If the key is not ext4 labelled `media` yet, format it (**this erases it**):
+   ```
+   ansible-playbook site.yml -e media_format_usb=true
+   ```
+   Without the flag, the playbook stops on a key that is not ready.
+3. qBittorrent: its first password is a temporary one, in `docker logs qbittorrent`. Set your own in *Tools > Options > Web UI*.
+4. Jellyfin: create the admin account, add a library on `/media` (the downloads, read-only), and turn transcoding off in each user's settings.
+
+To update an image, change its version in `group_vars/all.yml` (qBittorrent, Jellyfin) or in `roles/media/files/mullvad/Dockerfile` (Mullvad), then rerun the playbook. Nothing updates on its own.
+
+Set `media_enabled: false` to deploy the gateway alone.
 
 ## Nightly schedule
 
@@ -66,6 +100,11 @@ Change the times in `group_vars/all.yml`.
 - Next timers: `systemctl list-timers`
 - Force a login: `systemctl start bjtu-login`
 - Preview before a run: `ansible-playbook site.yml --check --diff`
+- Media stack: `systemctl status media`, `docker ps`, `docker logs mullvad`
+- Tunnel: `docker exec mullvad mullvad status` (Connected, Shadowsocks, Japan)
+- Exit IP of qBittorrent: `docker exec qbittorrent curl -s https://am.i.mullvad.net/json` (`"mullvad_exit_ip":true`)
+- "too many devices" in `docker logs mullvad`: revoke an old device on mullvad.net. The container retries every 10 minutes.
+- qBittorrent watchdog: `journalctl -u media-watchdog`
 
 ## License
 
