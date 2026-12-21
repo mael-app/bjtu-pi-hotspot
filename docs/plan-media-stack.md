@@ -1,6 +1,6 @@
 # Plan : Docker + qBittorrent derrière Mullvad (Shadowsocks) + Jellyfin
 
-Statut : **plan validé, prototype (étape 0) concluant, implémentation en cours.**
+Statut : **déployé sur le Pi le 21/12/2026.** Reste à vérifier le redémarrage (voir l'étape 7).
 
 Objectif : télécharger des torrents avec qBittorrent **uniquement à travers Mullvad**
 (obfuscation Shadowsocks, nécessaire en Chine), dans un conteneur Docker, sans toucher
@@ -174,13 +174,26 @@ Ce que le prototype a appris, et que l'implémentation reprend :
 
 ### 7. Vérifications
 
-- [ ] Internet depuis le TP-Link avec les conteneurs lancés.
-- [ ] `docker exec mullvad mullvad status` : Connected, obfuscation Shadowsocks, Japon.
-- [ ] `curl https://am.i.mullvad.net/json` depuis le netns : IP Mullvad.
-- [ ] Tunnel coupé (`mullvad disconnect`) : aucun trafic sortant de qBittorrent.
-- [ ] 8080 et 8096 injoignables depuis eth0 (IPv4 et IPv6), joignables depuis le hotspot.
-- [ ] Après reboot : clé montée, tunnel remonté, conteneurs relancés, même appareil Mullvad.
-- [ ] Consommation mémoire totale dans les plafonds.
+Résultats du 21/12/2026 :
+
+- [x] Internet depuis le TP-Link avec les conteneurs lancés (compteurs `DOCKER-USER`
+      eth1 → eth0 : environ 25 000 paquets en 20 s, 5 clients sur le hotspot).
+- [x] `docker exec mullvad mullvad status` : Connected, Shadowsocks, Japon (Osaka/Tokyo).
+- [x] `curl https://am.i.mullvad.net/json` depuis qBittorrent : `mullvad_exit_ip: true`,
+      DNS `10.64.0.1`.
+- [x] Tunnel coupé (`mullvad disconnect`) : aucun trafic sortant de qBittorrent,
+      interface web toujours joignable.
+- [x] 8080 et 8096 joignables depuis le hotspot. Depuis eth0 : rien n'écoute en IPv6, le
+      DNAT de Docker ne vise que `192.168.50.1`, et `rpi_guard` rejette toute nouvelle
+      connexion eth0 → bridges. Pas de test depuis une vraie machine de l'université.
+- [ ] Après reboot : clé montée, tunnel remonté, conteneurs relancés, même appareil Mullvad
+      (redémarrage programmé à 05:00 pour `cgroup_enable=memory`).
+- [ ] Consommation mémoire dans les plafonds : `docker stats` n'affiche rien tant que le
+      cgroup mémoire n'est pas actif (après le redémarrage).
+
+Corrigé pendant le déploiement : Jellyfin prenait l'adresse fixe de mullvad (.2), d'où
+« Address already in use » ; les adresses dynamiques sont maintenant limitées à
+`192.168.204.128/25` (la passerelle du réseau devient .128).
 
 ## Limites connues
 
