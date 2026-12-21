@@ -28,7 +28,7 @@ University --> [eth0  Raspberry Pi  eth1] --> TP-Link --> devices
 4. Plug eth0 into the university network and eth1 (USB adapter) into the TP-Link, boot the Pi, and connect the laptop to the TP-Link wifi. The Pi is at `192.168.50.1`. There is no Internet yet (portal not passed): turn off any VPN on the laptop.
 5. `cp .env.example .env`, then fill in `BJTU_USERNAME` and `BJTU_PASSWORD`.
    `.env` is gitignored and holds the portal credentials. It is copied to the Pi as `/etc/bjtu-login.env` (mode 0600).
-   For the media stack, also fill in `MULLVAD_ACCOUNT` (copied to `/opt/media/mullvad_account`, mode 0600).
+   For the media stack, also fill in `MULLVAD_ACCOUNT` (copied to `/opt/media/mullvad_account`, mode 0600) and `C411_API_KEY`, the tracker's API key with the *Torznab/RSS (lecture)* scope only (empty: Sonarr and Radarr have no indexer).
 6. `inventory/hosts.yml` already targets `192.168.50.1`: nothing to change.
 7. First run (default SSH port 22):
    ```
@@ -57,18 +57,21 @@ Need to open more ports? Use `firewall_extra_tcp_ports` / `firewall_extra_udp_po
 
 ## Media stack
 
-qBittorrent downloads **only through Mullvad**, and Jellyfin plays the files. Both are reachable **from the hotspot only**:
+Sonarr (series) and Radarr (movies) find releases on the tracker and send them to qBittorrent, which downloads **only through Mullvad**; Jellyfin plays the library. All of them are reachable **from the hotspot only**:
 
 | Service | Address | Direct address |
 |---|---|---|
 | qBittorrent | http://torrent.lan | http://192.168.50.1:8080 |
 | Jellyfin | http://jellyfin.lan | http://192.168.50.1:8096 |
+| Sonarr | http://sonarr.lan | http://192.168.50.1:8989 |
+| Radarr | http://radarr.lan | http://192.168.50.1:7878 |
 
-The names come from the hotspot DNS (`lan_dns_names`) and nginx on port 80 of the hotspot address. A computer whose VPN takes over DNS does not ask the Pi: add the names to its hosts file (`192.168.50.1 jellyfin.lan torrent.lan` in `/etc/hosts`). The Jellyfin apps (TV, phone) take `http://jellyfin.lan` as server address.
+The names come from the hotspot DNS (`lan_dns_names`) and nginx on port 80 of the hotspot address. A computer whose VPN takes over DNS does not ask the Pi: add the names to its hosts file (`192.168.50.1 jellyfin.lan torrent.lan sonarr.lan radarr.lan` in `/etc/hosts`). The Jellyfin apps (TV, phone) take `http://jellyfin.lan` as server address.
 
-- Mullvad runs the official client in its own container (`mullvad`): WireGuard obfuscated with Shadowsocks, relay in Japan (`mullvad_location`), lockdown mode as kill switch. qBittorrent has no network but this container's, and is bound to `wg0-mullvad`. The host and the hotspot never use the VPN.
-- Data lives on the USB key (`/srv/media`): `downloads/`, `qbittorrent/`, `jellyfin/`, `mullvad/`. Docker does not start without the key: nothing is downloaded to the SD card.
-- Memory caps: Mullvad 128 MB, qBittorrent 512 MB, Jellyfin 1 GB. No transcoding (the Pi 4 has no hardware acceleration in Jellyfin): direct play only.
+- Mullvad runs the official client in its own container (`mullvad`): WireGuard obfuscated with Shadowsocks, relay in Japan (`mullvad_location`), lockdown mode as kill switch. qBittorrent, Sonarr, Radarr and Jellyfin have no network but this container's (metadata sites time out from the university network); qBittorrent is bound to `wg0-mullvad`. If the tunnel restarts, they restart with it. The host and the hotspot never use the VPN.
+- Data lives on the USB key (`/srv/media`). `data/torrents/` holds what qBittorrent downloads and seeds (`tv/`, `movies/` by category); `data/library/` holds what Sonarr and Radarr import, as hardlinks: no copy, no extra space, and the torrents keep seeding. Jellyfin only sees `data/library/` (libraries *Séries* and *Films*). Docker does not start without the key: nothing is downloaded to the SD card.
+- Sonarr and Radarr keep torrents in qBittorrent after import (private tracker). A torrent added by hand in qBittorrent stays out of Jellyfin: add it from Sonarr or Radarr, or import it from their *Manual Import*.
+- Memory caps: Mullvad 128 MB, qBittorrent 512 MB, Jellyfin 1 GB, Sonarr and Radarr 384 MB each. No transcoding (the Pi 4 has no hardware acceleration in Jellyfin): direct play only.
 - The Pi uses 1 of the 5 devices of the Mullvad account, kept across reboots.
 
 First deployment, with the SSK key plugged in:
@@ -80,9 +83,10 @@ First deployment, with the SSK key plugged in:
    ```
    Without the flag, the playbook stops on a key that is not ready.
 3. qBittorrent: its first password is a temporary one, in `docker logs qbittorrent`. Set your own in *Tools > Options > Web UI*.
-4. Jellyfin: create the admin account, add a library on `/media` (the downloads, read-only), and turn transcoding off in each user's settings.
+4. Jellyfin: create the admin account and turn transcoding off in each user's settings. The libraries *Séries* and *Films* are created by the playbook.
+5. Sonarr and Radarr: choose a login on the first visit. The playbook adds the library folder, qBittorrent and the tracker; quality profiles (e.g. French audio) are set in their UI.
 
-To update an image, change its version in `group_vars/all.yml` (qBittorrent, Jellyfin) or in `roles/media/files/mullvad/Dockerfile` (Mullvad), then rerun the playbook. Nothing updates on its own.
+To update an image, change its version in `group_vars/all.yml` (qBittorrent, Jellyfin, Sonarr, Radarr) or in `roles/media/files/mullvad/Dockerfile` (Mullvad), then rerun the playbook. Nothing updates on its own.
 
 Set `media_enabled: false` to deploy the gateway alone.
 

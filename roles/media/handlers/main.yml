@@ -23,3 +23,12 @@
     chdir: "{{ media_dir }}"
   changed_when: true
   when: not ansible_check_mode
+
+# After the libraries changed on disk; the stack's own handler starts it
+# when it does not exist yet.
+- name: Restart Jellyfin
+  ansible.builtin.command: docker restart jellyfin
+  register: media_jellyfin_restart
+  changed_when: media_jellyfin_restart.rc == 0
+  failed_when: false
+  when: not ansible_check_mode

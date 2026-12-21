@@ -1,6 +1,7 @@
 ---
-# Media stack: Mullvad (official client, Shadowsocks, lockdown) + qBittorrent
-# in its network namespace + Jellyfin. Hotspot only. See docs/plan-media-stack.md.
+# Media stack: Mullvad (official client, Shadowsocks, lockdown) + qBittorrent,
+# Sonarr and Radarr in its network namespace + Jellyfin. Hotspot only.
+# See docs/plan-media-stack.md.
 
 - name: Media user (owns the downloads and the qBittorrent/Jellyfin data)
   ansible.builtin.group:
@@ -33,8 +34,6 @@
     group: "{{ item.owner }}"
     mode: "{{ item.mode }}"
   loop:
-    - { path: downloads, owner: media, mode: "0755" }
-    - { path: downloads/incomplete, owner: media, mode: "0755" }
     - { path: qbittorrent, owner: media, mode: "0750" }
     - { path: qbittorrent/qBittorrent, owner: media, mode: "0750" }
     - { path: jellyfin, owner: media, mode: "0750" }
@@ -43,6 +42,17 @@
     - { path: mullvad, owner: root, mode: "0700" }
     - { path: mullvad/settings, owner: root, mode: "0700" }
     - { path: mullvad/cache, owner: root, mode: "0700" }
+    - { path: sonarr, owner: media, mode: "0750" }
+    - { path: radarr, owner: media, mode: "0750" }
+
+- name: Downloads and library on the key
+  ansible.builtin.file:
+    path: "{{ media_root }}/{{ item }}"
+    state: directory
+    owner: media
+    group: media
+    mode: "0775"
+  loop: "{{ media_data_dirs }}"
 
 - name: Stack directory
   ansible.builtin.file:
@@ -74,8 +84,9 @@
     validate: docker compose --file %s config --quiet
   notify: Apply the media stack
 
-# qBittorrent rewrites its configuration: seeded once, then only the tunnel
-# binding is enforced, with qBittorrent stopped (it would overwrite it on exit).
+# qBittorrent rewrites its configuration: seeded once, then only
+# media_qbt_settings are enforced, with qBittorrent stopped (it would
+# overwrite them on exit).
 - name: First qBittorrent configuration
   ansible.builtin.template:
     src: qBittorrent.conf.j2
@@ -92,11 +103,18 @@
   check_mode: false
   failed_when: false   # not written yet in --check on a fresh Pi
 
-- name: Bind qBittorrent to the tunnel again
-  when: >-
-    media_qbt_conf.content is defined and (
-      (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\Interface=wg0-mullvad$')
-      or (media_qbt_conf.content | b64decode) is not search('(?m)^Session\\\\InterfaceName=wg0-mullvad$'))
+- name: Find the qBittorrent settings that changed
+  ansible.builtin.set_fact:
+    media_qbt_drift: "{{ media_qbt_drift | default([]) + [item] }}"
+  loop: "{{ media_qbt_settings }}"
+  loop_control:
+    label: "{{ item.option }}"
+  when:
+    - media_qbt_conf.content is defined
+    - (item.option ~ '=' ~ item.value) not in (media_qbt_conf.content | b64decode).splitlines()
+
+- name: Write the qBittorrent settings again
+  when: media_qbt_drift | default([]) | length > 0
   block:
     - name: Stop qBittorrent
       ansible.builtin.command: docker stop qbittorrent
@@ -104,20 +122,35 @@
       changed_when: media_qbt_stop.rc == 0
       failed_when: false
 
-    - name: Tunnel interface in qBittorrent.conf
+    - name: Settings in qBittorrent.conf
       community.general.ini_file:
         path: "{{ media_root }}/qbittorrent/qBittorrent/qBittorrent.conf"
-        section: BitTorrent
-        option: "{{ item }}"
-        value: wg0-mullvad
+        section: "{{ item.section }}"
+        option: "{{ item.option }}"
+        value: "{{ item.value }}"
         no_extra_spaces: true
         owner: media
         group: media
         mode: "0640"
-      loop:
-        - Session\Interface
-        - Session\InterfaceName
+      loop: "{{ media_qbt_drift }}"
       notify: Apply the media stack
+
+# Sonarr and Radarr: seeded once (they write the rest, API key included).
+# They listen on the namespace address only, not on the tunnel.
+- name: First Sonarr and Radarr configuration
+  ansible.builtin.template:
+    src: arr-config.xml.j2
+    dest: "{{ media_root }}/{{ item.name }}/config.xml"
+    owner: media
+    group: media
+    mode: "0640"
+    force: false
+  loop: "{{ media_arr }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Jellyfin libraries
+  ansible.builtin.include_tasks: jellyfin.yml
 
 - name: Names without a port (nginx)
   ansible.builtin.include_tasks: proxy.yml
@@ -186,3 +219,11 @@
     - media.service
     - media-watchdog.timer
   ignore_errors: "{{ ansible_check_mode }}"   # units not written yet in --check
+
+- name: Configure Sonarr and Radarr
+  ansible.builtin.include_tasks: arr.yml
+  loop: "{{ media_arr }}"
+  loop_control:
+    loop_var: media_app
+    label: "{{ media_app.name }}"
+  when: not ansible_check_mode

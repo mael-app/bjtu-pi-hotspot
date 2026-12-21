@@ -1,0 +1,11 @@
+<Config>
+  <BindAddress>{{ media_mullvad_ip }}</BindAddress>
+  <Port>{{ item.internal_port }}</Port>
+  <UrlBase></UrlBase>
+  <EnableSsl>False</EnableSsl>
+  <LaunchBrowser>False</LaunchBrowser>
+  <AnalyticsEnabled>False</AnalyticsEnabled>
+  <UpdateMechanism>Docker</UpdateMechanism>
+  <LogLevel>info</LogLevel>
+  <InstanceName>{{ item.title }}</InstanceName>
+</Config>

@@ -1,9 +1,7 @@
 [BitTorrent]
-Session\Interface=wg0-mullvad
-Session\InterfaceName=wg0-mullvad
-Session\DefaultSavePath=/downloads/
-Session\TempPathEnabled=true
-Session\TempPath=/downloads/incomplete/
+{% for s in media_qbt_settings if s.section == 'BitTorrent' %}
+{{ s.option }}={{ s.value }}
+{% endfor %}
 Session\LSDEnabled=false
 Session\QueueingSystemEnabled=true
 Session\MaxActiveDownloads=3
@@ -17,7 +15,10 @@ Session\MaxUploadsPerTorrent=4
 [LegalNotice]
 Accepted=true
 
-[Preferences]
-WebUI\Address={{ media_mullvad_ip }}
-WebUI\Port={{ qbittorrent_webui_port }}
-WebUI\LocalHostAuth=true
+[WebUI]
+{% for s in media_qbt_settings if s.section == 'WebUI' %}
+{{ s.option }}={{ s.value }}
+{% endfor %}
+Address={{ media_mullvad_ip }}
+Port={{ qbittorrent_webui_port }}
+LocalHostAuth=true

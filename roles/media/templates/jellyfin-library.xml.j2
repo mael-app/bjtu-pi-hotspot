@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LibraryOptions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Enabled>true</Enabled>
+  <EnableRealtimeMonitor>true</EnableRealtimeMonitor>
+  <!-- No image extraction: the Pi has no hardware decoder. -->
+  <EnableChapterImageExtraction>false</EnableChapterImageExtraction>
+  <ExtractChapterImagesDuringLibraryScan>false</ExtractChapterImagesDuringLibraryScan>
+  <EnableTrickplayImageExtraction>false</EnableTrickplayImageExtraction>
+  <ExtractTrickplayImagesDuringLibraryScan>false</ExtractTrickplayImagesDuringLibraryScan>
+  <PathInfos>
+    <MediaPathInfo>
+      <Path>{{ item.path }}</Path>
+    </MediaPathInfo>
+  </PathInfos>
+  <SaveLocalMetadata>false</SaveLocalMetadata>
+  <EnableInternetProviders>true</EnableInternetProviders>
+  <PreferredMetadataLanguage>fr</PreferredMetadataLanguage>
+  <MetadataCountryCode>FR</MetadataCountryCode>
+</LibraryOptions>

@@ -1,0 +1,53 @@
+---
+# Jellyfin libraries, written like Jellyfin writes them: one directory per
+# library under root/default, holding its path (*.mblink), its type
+# (*.collection) and its options. Jellyfin reads them when it starts.
+# Options are seeded once: Jellyfin rewrites them when changed in its UI.
+
+- name: Library directories
+  ansible.builtin.file:
+    path: "{{ media_jellyfin_root }}/{{ item.name }}"
+    state: directory
+    owner: media
+    group: media
+    mode: "0750"
+  loop: "{{ media_jellyfin_libraries }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Library paths
+  ansible.builtin.copy:
+    dest: "{{ media_jellyfin_root }}/{{ item.name }}/{{ item.path | basename }}.mblink"
+    content: "{{ item.path }}"
+    owner: media
+    group: media
+    mode: "0640"
+  loop: "{{ media_jellyfin_libraries }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart Jellyfin
+
+- name: Library types
+  ansible.builtin.copy:
+    dest: "{{ media_jellyfin_root }}/{{ item.name }}/{{ item.type }}.collection"
+    content: ""
+    owner: media
+    group: media
+    mode: "0640"
+  loop: "{{ media_jellyfin_libraries }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart Jellyfin
+
+- name: Library options
+  ansible.builtin.template:
+    src: jellyfin-library.xml.j2
+    dest: "{{ media_jellyfin_root }}/{{ item.name }}/options.xml"
+    owner: media
+    group: media
+    mode: "0640"
+    force: false
+  loop: "{{ media_jellyfin_libraries }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart Jellyfin

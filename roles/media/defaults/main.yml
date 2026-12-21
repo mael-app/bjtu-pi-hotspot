@@ -10,3 +10,60 @@ media_images:
   - "{{ media_mullvad_image }}"
   - "{{ qbittorrent_image }}"
   - "{{ jellyfin_image }}"
+  - "{{ sonarr_image }}"
+  - "{{ radarr_image }}"
+# One filesystem mounted at /data in qBittorrent, Sonarr and Radarr: imports
+# are hardlinks (no copy, no extra space) and the torrents keep seeding.
+# Jellyfin only sees data/library.
+media_data_dirs:
+  - data
+  - data/torrents
+  - data/torrents/incomplete
+  - data/library
+  - data/library/tv
+  - data/library/movies
+# Containers that live in the network namespace of mullvad (tunnel only).
+media_tunnel_services:
+  - qbittorrent
+  - sonarr
+  - radarr
+  - jellyfin
+# Enforced in qBittorrent.conf (qBittorrent stopped while they are written).
+media_qbt_settings:
+  - { section: BitTorrent, option: 'Session\Interface', value: wg0-mullvad }
+  - { section: BitTorrent, option: 'Session\InterfaceName', value: wg0-mullvad }
+  - { section: BitTorrent, option: 'Session\DefaultSavePath', value: /data/torrents/ }
+  - { section: BitTorrent, option: 'Session\TempPathEnabled', value: "true" }
+  - { section: BitTorrent, option: 'Session\TempPath', value: /data/torrents/incomplete/ }
+  # Idle torrents do not count in the queue limits: every torrent keeps seeding.
+  - { section: BitTorrent, option: 'Session\IgnoreSlowTorrentsForQueueing', value: "true" }
+  # Automatic mode: a torrent of category "tv" goes to /data/torrents/tv.
+  - { section: BitTorrent, option: 'Session\DisableAutoTMMByDefault', value: "false" }
+  # Sonarr and Radarr reach the web UI from the namespace (source
+  # media_mullvad_ip) without a password; nothing else does. qBittorrent 5
+  # keeps these in [WebUI] (it moved them from [Preferences] WebUI\...).
+  - { section: WebUI, option: AuthSubnetWhitelistEnabled, value: "true" }
+  - { section: WebUI, option: AuthSubnetWhitelist, value: "{{ media_mullvad_ip }}/32" }
+# Sonarr and Radarr, configured through their API once started.
+media_arr:
+  - name: sonarr
+    title: Sonarr
+    port: "{{ sonarr_port }}"
+    internal_port: 8989
+    root: /data/library/tv
+    category_field: tvCategory
+    category: tv
+    torznab_categories: [5000, 5030, 5040, 5045]
+  - name: radarr
+    title: Radarr
+    port: "{{ radarr_port }}"
+    internal_port: 7878
+    root: /data/library/movies
+    category_field: movieCategory
+    category: movies
+    torznab_categories: [2000, 2010, 2030, 2040, 2045, 2050, 2060]
+# Jellyfin libraries, written as files (Jellyfin reads them at start).
+media_jellyfin_root: "{{ media_root }}/jellyfin/config/root/default"
+media_jellyfin_libraries:
+  - { name: Séries, type: tvshows, path: /media/tv }
+  - { name: Films, type: movies, path: /media/movies }

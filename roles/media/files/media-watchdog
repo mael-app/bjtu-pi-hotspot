@@ -1,7 +1,8 @@
 #!/bin/bash
-# Keeps qBittorrent inside the network namespace of the mullvad container.
-# When Docker restarts mullvad on its own, qBittorrent stays in the old
-# namespace: no leak (no interface left but lo), but no network either.
+# Keeps the services given as arguments (media_tunnel_services) inside the
+# network namespace of the mullvad container. When Docker restarts mullvad on
+# its own, they stay in the old namespace: no leak (no interface left but
+# lo), but no network either.
 # Run by media-watchdog.timer. Exit codes: 0 nothing to do or fixed, 1 error.
 set -euo pipefail
 
@@ -24,19 +25,21 @@ if [[ $health != healthy ]]; then
     exit 0
 fi
 
-# A qBittorrent stopped on purpose (exited) is left alone. "created" means
+# A container stopped on purpose (exited) is left alone. "created" means
 # compose gave up waiting for a healthy tunnel (e.g. at boot): start it now.
-state=$(docker inspect --format '{{.State.Status}}' qbittorrent 2>/dev/null || echo missing)
-case $state in
-    missing | created)
-        echo "qbittorrent is $state: starting it."
-        docker compose up --detach --no-deps qbittorrent
-        ;;
-    running)
-        torrent=$(netns qbittorrent)
-        if [[ $torrent != "$tunnel" ]]; then
-            echo "qbittorrent lost the tunnel's network namespace: recreating it."
-            docker compose up --detach --no-deps --force-recreate qbittorrent
-        fi
-        ;;
-esac
+for service in "$@"; do
+    state=$(docker inspect --format '{{.State.Status}}' "$service" 2>/dev/null || echo missing)
+    case $state in
+        missing | created)
+            echo "$service is $state: starting it."
+            docker compose up --detach --no-deps "$service"
+            ;;
+        running)
+            inside=$(netns "$service")
+            if [[ $inside != "$tunnel" ]]; then
+                echo "$service lost the tunnel's network namespace: recreating it."
+                docker compose up --detach --no-deps --force-recreate "$service"
+            fi
+            ;;
+    esac
+done

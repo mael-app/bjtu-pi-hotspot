@@ -1,0 +1,124 @@
+---
+# Sonarr or Radarr (media_app), through its API: library root folder,
+# qBittorrent as download client, the tracker as Torznab indexer. Only what is
+# missing is created: what was changed in the web UI is kept.
+
+- name: Wait for the API key of {{ media_app.title }}
+  ansible.builtin.wait_for:
+    path: "{{ media_root }}/{{ media_app.name }}/config.xml"
+    search_regex: "<ApiKey>[0-9a-f]{32}</ApiKey>"
+    timeout: 300
+
+- name: Read the configuration of {{ media_app.title }}
+  ansible.builtin.slurp:
+    src: "{{ media_root }}/{{ media_app.name }}/config.xml"
+  register: media_arr_config
+
+- name: API of {{ media_app.title }}
+  ansible.builtin.set_fact:
+    media_arr_api: "http://{{ lan_ip }}:{{ media_app.port }}/api/v3"
+    media_arr_key: >-
+      {{ (media_arr_config.content | b64decode)
+         | regex_search('<ApiKey>([0-9a-f]{32})</ApiKey>', '\1') | first }}
+
+- name: Wait for the API of {{ media_app.title }}
+  ansible.builtin.uri:
+    url: "{{ media_arr_api }}/system/status"
+    headers:
+      X-Api-Key: "{{ media_arr_key }}"
+  register: media_arr_status
+  until: media_arr_status.status == 200
+  retries: 30
+  delay: 10
+
+- name: Current settings of {{ media_app.title }}
+  ansible.builtin.uri:
+    url: "{{ media_arr_api }}/{{ item }}"
+    headers:
+      X-Api-Key: "{{ media_arr_key }}"
+  loop:
+    - rootfolder
+    - downloadclient
+    - indexer
+  register: media_arr_current
+
+- name: Library folder of {{ media_app.title }}
+  ansible.builtin.uri:
+    url: "{{ media_arr_api }}/rootfolder"
+    method: POST
+    headers:
+      X-Api-Key: "{{ media_arr_key }}"
+    body_format: json
+    body:
+      path: "{{ media_app.root }}"
+    status_code: 201
+  changed_when: true
+  when: media_app.root not in (media_arr_current.results[0].json | map(attribute='path') | list)
+
+# Torrents stay in qBittorrent once imported: the tracker is private, they
+# must keep seeding. Authentication: subnet whitelist (media_qbt_settings).
+- name: Download client of {{ media_app.title }}
+  ansible.builtin.uri:
+    url: "{{ media_arr_api }}/downloadclient"
+    method: POST
+    headers:
+      X-Api-Key: "{{ media_arr_key }}"
+    body_format: json
+    body:
+      name: qBittorrent
+      enable: true
+      protocol: torrent
+      priority: 1
+      implementation: QBittorrent
+      configContract: QBittorrentSettings
+      removeCompletedDownloads: false
+      removeFailedDownloads: true
+      tags: []
+      fields:
+        - { name: host, value: "{{ media_mullvad_ip }}" }
+        - { name: port, value: "{{ qbittorrent_webui_port | int }}" }
+        - { name: useSsl, value: false }
+        - { name: urlBase, value: "" }
+        - { name: username, value: "" }
+        - { name: password, value: "" }
+        - { name: "{{ media_app.category_field }}", value: "{{ media_app.category }}" }
+    status_code: 201
+  changed_when: true
+  when: "'qBittorrent' not in (media_arr_current.results[1].json | map(attribute='name') | list)"
+
+- name: Tracker in {{ media_app.title }}
+  ansible.builtin.uri:
+    url: "{{ media_arr_api }}/indexer"
+    method: POST
+    headers:
+      X-Api-Key: "{{ media_arr_key }}"
+    body_format: json
+    body:
+      name: c411
+      enableRss: true
+      enableAutomaticSearch: true
+      enableInteractiveSearch: true
+      priority: 25
+      protocol: torrent
+      implementation: Torznab
+      configContract: TorznabSettings
+      tags: []
+      fields:
+        - { name: baseUrl, value: "{{ c411_url }}" }
+        - { name: apiPath, value: /api }
+        - { name: apiKey, value: "{{ c411_api_key }}" }
+        - { name: categories, value: "{{ media_app.torznab_categories }}" }
+        - { name: minimumSeeders, value: 1 }
+    status_code: 201
+  changed_when: true
+  no_log: true   # the request holds the tracker key
+  when:
+    - c411_api_key | length > 0
+    - "'c411' not in (media_arr_current.results[2].json | map(attribute='name') | list)"
+
+- name: No tracker key
+  ansible.builtin.debug:
+    msg: >-
+      C411_API_KEY is empty in .env: {{ media_app.title }} has no indexer.
+      Add the key (scope Torznab/RSS) and run the playbook again.
+  when: c411_api_key | length == 0

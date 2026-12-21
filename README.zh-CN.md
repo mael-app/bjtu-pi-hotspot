@@ -28,7 +28,7 @@
 4. eth0 接校园网，eth1（USB 网卡）接 TP-Link，启动树莓派，电脑连上 TP-Link 的 Wi-Fi。树莓派地址为 `192.168.50.1`。此时还没有外网（尚未通过认证）：请先关闭电脑上的 VPN。
 5. `cp .env.example .env`，然后填写 `BJTU_USERNAME` 和 `BJTU_PASSWORD`。
    `.env` 已被 git 忽略，保存校园网账号密码，会被复制到树莓派的 `/etc/bjtu-login.env`（权限 0600）。
-   如需媒体服务，还要填写 `MULLVAD_ACCOUNT`（复制到 `/opt/media/mullvad_account`，权限 0600）。
+   如需媒体服务，还要填写 `MULLVAD_ACCOUNT`（复制到 `/opt/media/mullvad_account`，权限 0600）和 `C411_API_KEY`，即 tracker 的 API 密钥，只给 *Torznab/RSS (lecture)* 权限（留空则 Sonarr 和 Radarr 没有索引器）。
 6. `inventory/hosts.yml` 已指向 `192.168.50.1`，无需修改。
 7. 第一次运行（默认 SSH 端口 22）：
    ```
@@ -57,18 +57,21 @@
 
 ## 媒体服务
 
-qBittorrent **只通过 Mullvad** 下载，Jellyfin 用来播放。两者**只能从热点访问**：
+Sonarr（剧集）和 Radarr（电影）在 tracker 上查找资源并交给 qBittorrent，qBittorrent **只通过 Mullvad** 下载；Jellyfin 用来播放媒体库。它们都**只能从热点访问**：
 
 | 服务 | 地址 | 直接地址 |
 |---|---|---|
 | qBittorrent | http://torrent.lan | http://192.168.50.1:8080 |
 | Jellyfin | http://jellyfin.lan | http://192.168.50.1:8096 |
+| Sonarr | http://sonarr.lan | http://192.168.50.1:8989 |
+| Radarr | http://radarr.lan | http://192.168.50.1:7878 |
 
-这些名称由热点的 DNS（`lan_dns_names`）和热点地址 80 端口上的 nginx 提供。如果电脑的 VPN 接管了 DNS，它就不会向树莓派查询：请把名称加到它的 hosts 文件里（在 `/etc/hosts` 中加入 `192.168.50.1 jellyfin.lan torrent.lan`）。Jellyfin 客户端（电视、手机）的服务器地址填 `http://jellyfin.lan`。
+这些名称由热点的 DNS（`lan_dns_names`）和热点地址 80 端口上的 nginx 提供。如果电脑的 VPN 接管了 DNS，它就不会向树莓派查询：请把名称加到它的 hosts 文件里（在 `/etc/hosts` 中加入 `192.168.50.1 jellyfin.lan torrent.lan sonarr.lan radarr.lan`）。Jellyfin 客户端（电视、手机）的服务器地址填 `http://jellyfin.lan`。
 
-- Mullvad 官方客户端运行在单独的容器（`mullvad`）中：WireGuard 用 Shadowsocks 混淆，服务器在日本（`mullvad_location`），锁定模式（lockdown）作为断网保护。qBittorrent 只能使用这个容器的网络，并绑定到 `wg0-mullvad`。树莓派本身和热点都不走 VPN。
-- 数据保存在 U 盘上（`/srv/media`）：`downloads/`、`qbittorrent/`、`jellyfin/`、`mullvad/`。没有 U 盘时 Docker 不会启动：不会把文件下载到 SD 卡上。
-- 内存上限：Mullvad 128 MB，qBittorrent 512 MB，Jellyfin 1 GB。不转码（树莓派 4 在 Jellyfin 中没有硬件加速）：只能直接播放。
+- Mullvad 官方客户端运行在单独的容器（`mullvad`）中：WireGuard 用 Shadowsocks 混淆，服务器在日本（`mullvad_location`），锁定模式（lockdown）作为断网保护。qBittorrent、Sonarr、Radarr 和 Jellyfin 只能使用这个容器的网络（从学校网络访问元数据网站会超时）；qBittorrent 绑定到 `wg0-mullvad`。隧道重启时，它们也会一起重启。树莓派本身和热点都不走 VPN。
+- 数据保存在 U 盘上（`/srv/media`）。`data/torrents/` 存放 qBittorrent 下载和做种的文件（按分类分为 `tv/`、`movies/`）；`data/library/` 存放 Sonarr 和 Radarr 导入的文件，用的是硬链接：不复制、不占额外空间，种子继续做种。Jellyfin 只能看到 `data/library/`（媒体库 *Séries* 和 *Films*）。没有 U 盘时 Docker 不会启动：不会把文件下载到 SD 卡上。
+- Sonarr 和 Radarr 导入后会把种子留在 qBittorrent 中（私有 tracker）。在 qBittorrent 中手动添加的种子不会出现在 Jellyfin 中：请从 Sonarr 或 Radarr 添加，或用它们的 *Manual Import* 导入。
+- 内存上限：Mullvad 128 MB，qBittorrent 512 MB，Jellyfin 1 GB，Sonarr 和 Radarr 各 384 MB。不转码（树莓派 4 在 Jellyfin 中没有硬件加速）：只能直接播放。
 - 树莓派占用 Mullvad 账号 5 个设备名额中的 1 个，重启后不变。
 
 第一次部署（插上 SSK U 盘）：
@@ -80,9 +83,10 @@ qBittorrent **只通过 Mullvad** 下载，Jellyfin 用来播放。两者**只�
    ```
    不加这个参数时，U 盘没准备好 playbook 就会停止。
 3. qBittorrent：第一次的密码是临时密码，在 `docker logs qbittorrent` 中查看。然后在 *工具 > 选项 > Web UI* 中设置自己的密码。
-4. Jellyfin：创建管理员账号，添加媒体库 `/media`（即下载目录，只读），并在每个用户的设置中关闭转码。
+4. Jellyfin：创建管理员账号，并在每个用户的设置中关闭转码。媒体库 *Séries* 和 *Films* 由 playbook 创建。
+5. Sonarr 和 Radarr：第一次访问时设置登录账号。playbook 会添加媒体库目录、qBittorrent 和 tracker；质量配置（例如法语音轨）在它们的界面中设置。
 
-更新镜像：在 `group_vars/all.yml`（qBittorrent、Jellyfin）或 `roles/media/files/mullvad/Dockerfile`（Mullvad）中修改版本，然后重新运行 playbook。不会自动更新。
+更新镜像：在 `group_vars/all.yml`（qBittorrent、Jellyfin、Sonarr、Radarr）或 `roles/media/files/mullvad/Dockerfile`（Mullvad）中修改版本，然后重新运行 playbook。不会自动更新。
 
 设置 `media_enabled: false` 可只部署网关。
 

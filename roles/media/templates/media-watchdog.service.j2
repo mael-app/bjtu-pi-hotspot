@@ -1,8 +1,8 @@
 # {{ ansible_managed }}
 [Unit]
-Description=Keep qBittorrent inside the Mullvad tunnel's network namespace
+Description=Keep the media services inside the Mullvad tunnel's network namespace
 After=media.service docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/media-watchdog
+ExecStart=/usr/local/bin/media-watchdog {{ media_tunnel_services | join(' ') }}

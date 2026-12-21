@@ -1,6 +1,7 @@
 # {{ ansible_managed }}
-# Media stack. qBittorrent only has the network of the mullvad container: it
-# never goes out but through the tunnel. Ports only on the hotspot address.
+# Media stack. qBittorrent, Sonarr, Radarr and Jellyfin only have the network
+# of the mullvad container: they never go out but through the tunnel (metadata
+# sites time out from the university network). Ports only on the hotspot address.
 name: media
 
 x-data: &data
@@ -36,6 +37,10 @@ services:
       - /var/log/mullvad-vpn
     ports:
       - "{{ lan_ip }}:{{ qbittorrent_webui_port }}:{{ qbittorrent_webui_port }}"
+{% for app in media_arr %}
+      - "{{ lan_ip }}:{{ app.port }}:{{ app.internal_port }}"
+{% endfor %}
+      - "{{ lan_ip }}:{{ jellyfin_port }}:8096"
     networks:
       media:
         ipv4_address: {{ media_mullvad_ip }}
@@ -61,16 +66,46 @@ services:
         source: {{ media_root }}/qbittorrent
         target: /config
       - <<: *data
-        source: {{ media_root }}/downloads
-        target: /downloads
+        source: {{ media_root }}/data
+        target: /data
     mem_limit: {{ media_mem_limits.qbittorrent }}
     cpu_shares: 256
+{% for app in media_arr %}
+
+  {{ app.name }}:
+    image: {{ lookup('ansible.builtin.vars', app.name ~ '_image') }}
+    container_name: {{ app.name }}
+    restart: unless-stopped
+    network_mode: service:mullvad
+    depends_on:
+      mullvad:
+        condition: service_healthy
+        restart: true
+    environment:
+      PUID: "{{ media_uid }}"
+      PGID: "{{ media_gid }}"
+      TZ: "{{ timezone }}"
+    volumes:
+      - <<: *data
+        source: {{ media_root }}/{{ app.name }}
+        target: /config
+      - <<: *data
+        source: {{ media_root }}/data
+        target: /data
+    mem_limit: {{ media_mem_limits[app.name] }}
+    cpu_shares: 256
+{% endfor %}
 
   jellyfin:
     image: {{ jellyfin_image }}
     container_name: jellyfin
     restart: unless-stopped
     user: "{{ media_uid }}:{{ media_gid }}"
+    network_mode: service:mullvad
+    depends_on:
+      mullvad:
+        condition: service_healthy
+        restart: true
     environment:
       TZ: "{{ timezone }}"
     volumes:
@@ -81,13 +116,9 @@ services:
         source: {{ media_root }}/jellyfin/cache
         target: /cache
       - <<: *data
-        source: {{ media_root }}/downloads
+        source: {{ media_root }}/data/library
         target: /media
         read_only: true
-    ports:
-      - "{{ lan_ip }}:{{ jellyfin_port }}:8096"
-    networks:
-      - media
     mem_limit: {{ media_mem_limits.jellyfin }}
     cpu_shares: 512
 
@@ -98,7 +129,7 @@ networks:
     ipam:
       config:
         - subnet: {{ media_network_subnet }}
-          # Dynamic addresses (Jellyfin) from the upper half only: the fixed
+          # Dynamic addresses from the upper half only: the fixed
           # address of mullvad ({{ media_mullvad_ip }}) is never handed out.
           ip_range: {{ media_network_dynamic_range }}
 
