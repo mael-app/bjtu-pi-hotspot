@@ -1,14 +1,14 @@
 ---
-- name: Reload systemd for docker
-  ansible.builtin.systemd_service:
-    daemon_reload: true
-
+# Run after the packages are installed (flush at the end of the tasks). In
+# --check on a Pi without Docker, the services do not exist yet.
 - name: Restart docker
   ansible.builtin.systemd_service:
     name: docker
     state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Restart docker-hotspot
   ansible.builtin.systemd_service:
     name: docker-hotspot
     state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"
