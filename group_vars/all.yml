@@ -29,7 +29,7 @@ reboot_check_time: "05:00"
 media_enabled: true
 # Whole SSK USB key, from `ls -l /dev/disk/by-id/` on the Pi (not a -partN link).
 # First run on a new key: -e media_format_usb=true (ERASES it, ext4 label "media").
-media_usb_device: ""
+media_usb_device: "/dev/disk/by-id/usb-SSK_Port_able_SSD_128_ABCDEFA89808-0:0"
 media_format_usb: false        # never true here: pass -e media_format_usb=true once
 media_root: /srv/media
 media_uid: 2000
