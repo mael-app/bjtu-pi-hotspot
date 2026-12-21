@@ -1,6 +1,6 @@
 # Plan : Docker + qBittorrent derrière Mullvad (Shadowsocks) + Jellyfin
 
-Statut : **plan validé, pas encore implémenté.**
+Statut : **plan validé, prototype (étape 0) concluant, implémentation en cours.**
 
 Objectif : télécharger des torrents avec qBittorrent **uniquement à travers Mullvad**
 (obfuscation Shadowsocks, nécessaire en Chine), dans un conteneur Docker, sans toucher
@@ -12,7 +12,7 @@ Raspberry Pi 4 (4 Go de RAM), accessible **uniquement depuis le hotspot**.
 | Sujet | Choix |
 |---|---|
 | VPN | Client **officiel** Mullvad (`mullvad-daemon` + CLI) dans une image construite par nous. Pas de gluetun : il ne gère pas l'obfuscation Shadowsocks de Mullvad. |
-| Obfuscation | `mullvad obfuscation set mode shadowsocks` |
+| Obfuscation | `mullvad anti-censorship set mode shadowsocks` (la sous-commande `obfuscation` n'existe plus en 2026.6) |
 | Serveur | Japon (`mullvad relay set location jp`) |
 | Kill switch | `mullvad lockdown-mode set on` + qBittorrent lié à l'interface `wg0-mullvad` |
 | Appareils Mullvad | Le Pi occupe 1 des 5 emplacements. Réglages persistés dans un volume pour ne pas en consommer un nouveau à chaque redémarrage. |
@@ -58,6 +58,11 @@ ne passent jamais par le VPN, et Mullvad ne modifie pas le pare-feu de l'hôte.
    ses correctifs de sécurité, il faut ajouter cette origine.
 4. Les journaux sont en RAM pour épargner la carte SD : Docker et les torrents doivent
    suivre la même logique (journaux Docker limités, données sur la clé USB).
+5. **Le réseau de l'université est en 172.29.94.0/23**, dans la plage par défaut de Docker
+   (172.17–31.x). Les réseaux Docker sont placés ailleurs (`docker_address_pool`).
+6. **Le cgroup mémoire est désactivé** par le noyau Raspberry Pi (`cgroup.controllers` :
+   `cpuset cpu io pids`) : sans `cgroup_enable=memory` dans `cmdline.txt` (et un
+   redémarrage), Docker ignore les `mem_limit`.
 
 ## Étapes
 
@@ -68,13 +73,43 @@ systemd : gestion du DNS dans le conteneur, obfuscation Shadowsocks, lockdown, `
 Si ça bloque : se rabattre sur `sslocal` (shadowsocks-rust) + `wg-quick`, avec un kill
 switch nftables écrit à la main.
 
+**Résultat sur le Mac (Mullvad 2026.6, 21/12/2026) : concluant, pas besoin du plan B.**
+
+- Le `.deb` n'a aucune dépendance déclarée. Il suffit de `mullvad`, `mullvad-daemon`,
+  `resources/{ca.crt,relays.json}` et de `libdbus-1-3` : image d'environ 50 Mo (sans
+  l'interface Electron). Signature GPG vérifiée.
+- Le démon tourne sans systemd avec `NET_ADMIN` + `/dev/net/tun`. Erreur sans conséquence
+  sur le split tunneling (cgroup `net_cls` en lecture seule) : il n'est pas utilisé.
+- Connexion au Japon via Shadowsocks, lockdown, LAN autorisé. Mullvad réécrit lui-même le
+  `resolv.conf` du conteneur (`nameserver 10.64.0.1`) : un conteneur voisin (même netns,
+  non-root) sort avec une IP Mullvad et résout par le tunnel.
+- Tunnel coupé : aucun trafic d'un processus non-root (ni Internet, ni l'API Mullvad, ni le
+  relais). Les règles nftables du lockdown **restent en place** même si le démon est tué
+  (`SIGTERM` ou `SIGKILL`).
+- Mêmes réglages et même appareil Mullvad après redémarrage (volume `/etc/mullvad-vpn`).
+- Mémoire : environ 30 Mo.
+
+Ce que le prototype a appris, et que l'implémentation reprend :
+
+1. **Route de retour vers le hotspot obligatoire.** Une fois connecté, Mullvad envoie tout
+   ce qui n'est pas dans la table `main` du conteneur dans `wg0-mullvad`, y compris les
+   réponses à 192.168.50.x : l'interface web ne répond pas. L'entrypoint ajoute
+   `192.168.50.0/24 via <passerelle Docker>`.
+2. `net.ipv4.conf.all.src_valid_mark=1` et `net.ipv4.conf.all.arp_ignore=2` passés en
+   `sysctls` : le démon ne peut pas les écrire (`/proc/sys` en lecture seule).
+3. **Si le conteneur `mullvad` redémarre seul, qBittorrent reste dans l'ancien netns**
+   (seulement `lo` et une `wg0-mullvad` morte) : aucune fuite possible, mais plus de réseau.
+   Un timer systemd compare les netns et redémarre qBittorrent.
+4. Le test « déjà connecté » de l'entrypoint ne doit pas utiliser `| grep -q` avec
+   `pipefail` (le `grep` ferme le tube, la commande échoue, l'entrypoint retente un login).
+
 ### 1. Image `mullvad` — `roles/media/files/mullvad/`
 
 - `Dockerfile` : Debian slim arm64 + `.deb` officiel Mullvad, version figée.
 - `entrypoint.sh` :
   1. lance `mullvad-daemon` ;
   2. `mullvad account login "$MULLVAD_ACCOUNT"` seulement si pas déjà connecté ;
-  3. `obfuscation set mode shadowsocks`, `relay set location jp`,
+  3. `anti-censorship set mode shadowsocks`, `relay set location jp`,
      `lockdown-mode set on`, `lan set allow` (pour l'interface web), `auto-connect set on` ;
   4. `mullvad connect`.
 - Volume pour `/etc/mullvad-vpn` (réglages et appareil enregistré).
