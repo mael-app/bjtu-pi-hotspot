@@ -6,5 +6,11 @@
     - base
     - network
     - firewall
+    - role: docker
+      when: media_enabled | bool
+    - role: storage
+      when: media_enabled | bool
+    - role: media
+      when: media_enabled | bool
     - autoupdate
     - ssh          # last: changes the SSH port
