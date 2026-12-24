@@ -86,7 +86,7 @@ First deployment, with the SSK key plugged in:
 4. Jellyfin: create the admin account and turn transcoding off in each user's settings. The libraries *Séries* and *Films* are created by the playbook.
 5. Sonarr and Radarr: choose a login on the first visit. The playbook adds the library folder, qBittorrent and the tracker; quality profiles (e.g. French audio) are set in their UI.
 
-Updates: Dependabot opens a pull request each week for new versions of Jellyfin (`roles/media/files/jellyfin/Dockerfile`), qBittorrent, Sonarr and Radarr (`roles/media/files/versions/compose.yml`). Merge it, pull, then rerun the playbook: nothing updates on the Pi on its own. Mullvad is updated by hand (version and checksum in `roles/media/files/mullvad/Dockerfile`).
+Updates: Dependabot opens pull requests for new versions of Jellyfin (`roles/media/files/jellyfin/Dockerfile`), qBittorrent, Sonarr and Radarr (`roles/media/files/versions/compose.yml`). Merge it, pull, then rerun the playbook: nothing updates on the Pi on its own. Mullvad is updated by hand (version and checksum in `roles/media/files/mullvad/Dockerfile`).
 
 Jellyfin is the official image with one fix in its web client: Play on a series or a season resumes the episode instead of restarting it (`roles/media/files/jellyfin/patch-resume.pl`). The CI builds the image: if a new version no longer fits the patch, its pull request fails.
 

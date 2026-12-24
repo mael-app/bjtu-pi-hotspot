@@ -11,8 +11,10 @@ updates:
 
   - package-ecosystem: docker-compose
     directory: /roles/media/files/versions
+    # Daily: Docker Hub often answers 500 while Dependabot goes through the
+    # hundreds of LinuxServer tags, which fails the run for that image.
     schedule:
-      interval: weekly
+      interval: daily
     commit-message:
       prefix: "build(media)"
     ignore:
