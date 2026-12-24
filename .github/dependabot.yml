@@ -1,0 +1,28 @@
+# Opens a pull request for each new version. Nothing reaches the Pi until the
+# playbook is run again.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /roles/media/files/jellyfin
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build(media)"
+
+  - package-ecosystem: docker-compose
+    directory: /roles/media/files/versions
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build(media)"
+    ignore:
+      # Old Docker Hub tags (2021-2022) that look newer than 5.x
+      - dependency-name: linuxserver/qbittorrent
+        versions: ["14.3.9", "20.04.1"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"

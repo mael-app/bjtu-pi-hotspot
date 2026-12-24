@@ -97,7 +97,7 @@ services:
 {% endfor %}
 
   jellyfin:
-    image: {{ jellyfin_image }}
+    image: {{ media_jellyfin_image }}
     container_name: jellyfin
     restart: unless-stopped
     user: "{{ media_uid }}:{{ media_gid }}"

@@ -1,7 +1,7 @@
 ---
 # Images are built or pulled on the laptop (arm64, like the Pi: no emulation),
 # then sent with docker save / docker load. The Pi never reaches a registry,
-# unless media_pull_on_pi is true (qBittorrent and Jellyfin only).
+# unless media_pull_on_pi is true (images used as they are only).
 
 - name: Images already on the Pi
   ansible.builtin.command: docker image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{ item }}
@@ -20,14 +20,14 @@
   block:
     - name: Pull on the Pi
       ansible.builtin.command: docker pull {{ item }}
-      loop: "{{ media_missing | reject('equalto', media_mullvad_image) | list }}"
+      loop: "{{ media_missing | difference(media_built_images) }}"
       changed_when: true
       when: media_pull_on_pi | bool
 
     - name: Images to send from the laptop
       ansible.builtin.set_fact:
         media_to_send: >-
-          {{ [media_mullvad_image] | intersect(media_missing) if (media_pull_on_pi | bool)
+          {{ media_built_images | intersect(media_missing) if (media_pull_on_pi | bool)
              else media_missing }}
 
     - name: Laptop side
@@ -43,16 +43,19 @@
           failed_when: media_local_docker.rc != 0
           # Docker Desktop, OrbStack or colima must be running on the laptop.
 
-        - name: Build the mullvad image
+        - name: Build the Mullvad and Jellyfin images
           ansible.builtin.command: >-
-            docker build --platform linux/arm64 --tag {{ media_mullvad_image }}
-            {{ role_path }}/files/mullvad
+            docker build --platform linux/arm64 --tag {{ item.image }}
+            {{ role_path }}/files/{{ item.name }}
+          loop: "{{ media_built }}"
+          loop_control:
+            label: "{{ item.name }}"
           changed_when: true
-          when: media_mullvad_image in media_to_send
+          when: item.image in media_to_send
 
-        - name: Pull qBittorrent and Jellyfin
+        - name: Pull the other images
           ansible.builtin.command: docker pull --platform linux/arm64 {{ item }}
-          loop: "{{ media_to_send | reject('equalto', media_mullvad_image) | list }}"
+          loop: "{{ media_to_send | difference(media_built_images) }}"
           changed_when: true
 
         - name: Archive directory on the laptop

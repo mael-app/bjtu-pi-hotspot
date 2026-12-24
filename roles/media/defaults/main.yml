@@ -6,10 +6,19 @@ media_cache_dir: "{{ playbook_dir }}/.cache/images"  # on the laptop, gitignored
 media_mullvad_image: >-
   local/mullvad:{{ ((lookup('ansible.builtin.file', role_path ~ '/files/mullvad/Dockerfile')
   ~ lookup('ansible.builtin.file', role_path ~ '/files/mullvad/entrypoint.sh')) | hash('sha256'))[:12] }}
+# Same for Jellyfin: official image + files/jellyfin/patch-resume.pl.
+media_jellyfin_image: >-
+  local/jellyfin:{{ ((lookup('ansible.builtin.file', role_path ~ '/files/jellyfin/Dockerfile')
+  ~ lookup('ansible.builtin.file', role_path ~ '/files/jellyfin/patch-resume.pl')) | hash('sha256'))[:12] }}
+# Built on the laptop, from files/<name>.
+media_built:
+  - { name: mullvad, image: "{{ media_mullvad_image }}" }
+  - { name: jellyfin, image: "{{ media_jellyfin_image }}" }
+media_built_images: "{{ media_built | map(attribute='image') | list }}"
 media_images:
   - "{{ media_mullvad_image }}"
+  - "{{ media_jellyfin_image }}"
   - "{{ qbittorrent_image }}"
-  - "{{ jellyfin_image }}"
   - "{{ sonarr_image }}"
   - "{{ radarr_image }}"
 # One filesystem mounted at /data in qBittorrent, Sonarr and Radarr: imports

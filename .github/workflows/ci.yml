@@ -38,3 +38,12 @@ jobs:
           shellcheck roles/bjtu_login/files/bjtu-login \
             roles/media/files/mullvad/entrypoint.sh \
             roles/media/files/media-watchdog
+
+  # Fails when a new Jellyfin version no longer fits the patch
+  jellyfin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the patched Jellyfin image
+        run: docker build roles/media/files/jellyfin

@@ -1,0 +1,12 @@
+# Versions of the images used as they are, in a format Dependabot can update.
+# Only read by Ansible (group_vars/all.yml): the real stack is
+# templates/compose.yml.j2. Jellyfin has its own Dockerfile (../jellyfin).
+# Plain x.y.z tags: Dependabot cannot follow LinuxServer's "-lsNNN" ones.
+# From Docker Hub: lscr.io (GHCR) pulls at ~20 KB/s from here.
+services:
+  qbittorrent:
+    image: linuxserver/qbittorrent:5.3.1
+  sonarr:
+    image: linuxserver/sonarr:4.0.20
+  radarr:
+    image: linuxserver/radarr:7.0.3

@@ -86,7 +86,9 @@ Sonarr（剧集）和 Radarr（电影）在 tracker 上查找资源并交给 qBi
 4. Jellyfin：创建管理员账号，并在每个用户的设置中关闭转码。媒体库 *Séries* 和 *Films* 由 playbook 创建。
 5. Sonarr 和 Radarr：第一次访问时设置登录账号。playbook 会添加媒体库目录、qBittorrent 和 tracker；质量配置（例如法语音轨）在它们的界面中设置。
 
-更新镜像：在 `group_vars/all.yml`（qBittorrent、Jellyfin、Sonarr、Radarr）或 `roles/media/files/mullvad/Dockerfile`（Mullvad）中修改版本，然后重新运行 playbook。不会自动更新。
+更新：Dependabot 每周为 Jellyfin（`roles/media/files/jellyfin/Dockerfile`）以及 qBittorrent、Sonarr、Radarr（`roles/media/files/versions/compose.yml`）的新版本创建 pull request。合并并拉取后重新运行 playbook：树莓派上不会自动更新。Mullvad 需手动更新（在 `roles/media/files/mullvad/Dockerfile` 中修改版本和校验和）。
+
+Jellyfin 使用官方镜像，并对网页客户端做了一处修正：在剧集或季上点击播放时，会从上次的位置继续，而不是从头开始（`roles/media/files/jellyfin/patch-resume.pl`）。CI 会构建该镜像：如果新版本与补丁不兼容，对应的 pull request 会失败。
 
 设置 `media_enabled: false` 可只部署网关。
 
