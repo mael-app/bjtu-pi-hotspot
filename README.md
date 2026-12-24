@@ -110,7 +110,7 @@ Change the times in `group_vars/all.yml`.
 - Tunnel: `docker exec mullvad mullvad status` (Connected, Shadowsocks, Japan)
 - Exit IP of qBittorrent: `docker exec qbittorrent curl -s https://am.i.mullvad.net/json` (`"mullvad_exit_ip":true`)
 - "too many devices" in `docker logs mullvad`: revoke an old device on mullvad.net. The container retries every 10 minutes.
-- qBittorrent watchdog: `journalctl -u media-watchdog`
+- Media watchdog: `journalctl -u media-watchdog`. If the USB key drops out, the whole stack stops, then starts again by itself within about 2 minutes of the key coming back (services stopped by hand included).
 
 ## License
 

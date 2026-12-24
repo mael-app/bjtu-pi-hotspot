@@ -3,10 +3,27 @@
 # network namespace of the mullvad container. When Docker restarts mullvad on
 # its own, they stay in the old namespace: no leak (no interface left but
 # lo), but no network either.
+# Also starts Docker again when it went down with the USB key (unplugged, or a
+# power dip): docker.service mounts the key and brings media.service back.
 # Run by media-watchdog.timer. Exit codes: 0 nothing to do or fixed, 1 error.
 set -euo pipefail
 
 cd /opt/media
+
+# Before any docker command, which would wake Docker through docker.socket.
+# Never while it is stopping: that would cancel the unmount of the lost key.
+case $(systemctl is-active docker.service || true) in
+    active) ;;
+    inactive | failed)
+        echo "Docker is down: starting it, and the media stack with it."
+        systemctl start docker.service
+        exit 0
+        ;;
+    *)
+        echo "Docker is starting or stopping: nothing to do."
+        exit 0
+        ;;
+esac
 
 netns() {
     local pid

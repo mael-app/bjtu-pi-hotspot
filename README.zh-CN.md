@@ -110,7 +110,7 @@ Sonarr（剧集）和 Radarr（电影）在 tracker 上查找资源并交给 qBi
 - 隧道：`docker exec mullvad mullvad status`（Connected、Shadowsocks、日本）
 - qBittorrent 的出口 IP：`docker exec qbittorrent curl -s https://am.i.mullvad.net/json`（`"mullvad_exit_ip":true`）
 - `docker logs mullvad` 中出现 "too many devices"：在 mullvad.net 上删除一个旧设备。容器每 10 分钟重试一次。
-- qBittorrent 看门狗：`journalctl -u media-watchdog`
+- 媒体看门狗：`journalctl -u media-watchdog`。U 盘掉线时整个媒体栈会停止；U 盘恢复后约 2 分钟内会自动重新启动（包括手动停止的服务）。
 
 ## 许可证
 

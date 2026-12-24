@@ -3,3 +3,6 @@
 # is mounted (no downloads on the SD card).
 [Unit]
 RequiresMountsFor={{ media_root }}
+# Losing the key stops Docker and the stack: when Docker comes back, so does
+# the stack (systemd does not restart what a dependency stopped).
+Wants=media.service
