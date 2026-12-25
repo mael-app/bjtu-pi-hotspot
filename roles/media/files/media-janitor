@@ -1,0 +1,450 @@
+#!/usr/bin/python3
+"""Frees the USB key of what was watched and fetches the next season.
+
+- A season is deleted once all of its episodes are watched, a movie as soon as
+  it is watched: library files and torrent. Favourites are kept.
+- With LEFT episodes to go in a season, the next one is downloaded if it fits.
+
+Jellyfin knows what was watched, Sonarr and Radarr what exists, qBittorrent
+holds the torrents. A season and its torrent are matched by inode (the library
+is made of hardlinks), so torrents added by hand are found too.
+Everything is read before anything is changed: a service that does not answer
+stops the run. In doubt, nothing is deleted and the reason is logged.
+
+Run by media-janitor.timer, settings in the environment (janitor.env).
+Without LIVE=true it only logs what it would do.
+"""
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+GB = 10**9
+RETRY = 6 * 3600  # seconds between two searches for the same season
+VIDEO = {".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpg", ".ts", ".webm", ".wmv"}
+
+
+# --- Decisions (no input or output: see tests/test_media_janitor.py) ---
+
+def season_state(episodes, known, now):
+    """(episodes left to watch, None), or (None, why the season is not whole).
+
+    episodes: what Jellyfin has for this season. known: Sonarr's list of it.
+    Episodes missing at the start are fine (watched elsewhere) unless Sonarr
+    is still looking for them.
+    """
+    if not known:
+        return None, "unknown to Sonarr"
+    if any(e.get("IndexNumber") is None for e in episodes):
+        return None, "an episode has no number"
+    if any(not e.get("airDateUtc") or e["airDateUtc"] > now for e in known):
+        return None, "still airing"
+    here = max(e.get("IndexNumberEnd") or e["IndexNumber"] for e in episodes)
+    if here < max(e["episodeNumber"] for e in known):
+        return None, "the last episode is not here"
+    if any(e["monitored"] and not e["hasFile"] for e in known):
+        return None, "Sonarr still wants an episode"
+    return sum(not e["UserData"]["Played"] for e in episodes), None
+
+
+def split_removable(units, torrents):
+    """Units that can go, and {name: reason} for the others.
+
+    units: {name: inodes}. torrents: [{name, done, inodes}]. A torrent goes
+    whole or not at all, and so do the units that share it.
+    """
+    units, kept = dict(units), {}
+    while True:
+        going = set().union(*units.values())
+        blocked = {}
+        for name, inodes in units.items():
+            for torrent in torrents:
+                if not torrent["inodes"] & inodes:
+                    continue
+                if not torrent["done"]:
+                    blocked[name] = f"{torrent['name']} is still downloading"
+                elif torrent["inodes"] - going:
+                    blocked[name] = f"{torrent['name']} holds other videos"
+        if not blocked:
+            return units, kept
+        kept.update(blocked)
+        units = {name: inodes for name, inodes in units.items() if name not in blocked}
+
+
+def plain(title):
+    """Title in lower case, without accents or punctuation."""
+    text = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower().replace("'", "")).split())
+
+
+def pick_release(releases, series_id, titles, year, season, room):
+    """(best season pack that fits, size of the smallest one if none fits).
+
+    1080p with French (VFF) and original audio. The most seeded one, AV1 last:
+    few players decode it and the Pi cannot transcode.
+    """
+    names = {plain(t) for t in titles} - {""}
+    names |= {f"{name} {year}" for name in names}
+    good = []
+    for r in releases:
+        words = plain(r["title"]).split()
+        quality = r["quality"]["quality"]
+        if (
+            r["fullSeason"]
+            and r["seasonNumber"] == season
+            and not re.search(r"S\d+\W*-\W*S?\d+", r["title"], re.I)
+            and not any(re.search("blocklist|partial|multi-season", x, re.I) for x in r["rejections"])
+            and (r.get("mappedSeriesId") == series_id or plain(r.get("seriesTitle")) in names)
+            and quality["resolution"] == 1080
+            and "remux" not in quality["name"].lower()
+            and "multi" in words
+            and {"vff", "vf2", "truefrench"} & set(words)
+            and (r.get("seeders") or 0) >= 3
+        ):
+            good.append(r)
+    fits = [r for r in good if r["size"] <= room]
+    if fits:
+        return min(fits, key=lambda r: ("av1" in plain(r["title"]).split(), -r["seeders"])), None
+    return None, min((r["size"] for r in good), default=None)
+
+
+# --- Services ---
+
+class Services:
+    def __init__(self, env):
+        self.root = Path(env["MEDIA_ROOT"])
+        self.user = env.get("JELLYFIN_USER", "")
+        self.qbt_url = env["QBITTORRENT_URL"]
+        self.apis = {
+            "jellyfin": (env["JELLYFIN_URL"], {"Authorization": f'MediaBrowser Token="{env["JELLYFIN_API_KEY"]}"'}),
+        }
+        for name in ("sonarr", "radarr"):
+            config = (self.root / name / "config.xml").read_text()
+            key = re.search(r"<ApiKey>(\w+)</ApiKey>", config).group(1)
+            self.apis[name] = (env[f"{name.upper()}_URL"] + "/api/v3", {"X-Api-Key": key})
+
+    def call(self, service, path, method="GET", body=None, **query):
+        base, headers = self.apis[service]
+        url = f"{base}/{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(
+            url, data, {**headers, "Content-Type": "application/json"}, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=90) as answer:
+                content = answer.read()
+        except OSError as error:
+            raise OSError(f"{service} ({path}): {error}") from error
+        return json.loads(content) if content else None
+
+    def qbt(self, path, **form):
+        """qBittorrent only trusts the mullvad container's own address."""
+        command = ["docker", "exec", "mullvad", "curl", "--silent", "--show-error", "--fail", "--max-time", "30"]
+        for key, value in form.items():
+            command += ["--data-urlencode", f"{key}={value}"]
+        result = subprocess.run(
+            [*command, f"{self.qbt_url}/api/v2/{path}"], capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise OSError(f"qBittorrent: {result.stderr.strip()}")
+        return result.stdout
+
+    def user_id(self):
+        users = [u for u in self.call("jellyfin", "Users") if self.user in ("", u["Name"])]
+        if len(users) != 1:
+            raise ValueError("set media_janitor_user to the name of one Jellyfin user")
+        return users[0]["Id"]
+
+    def items(self, user, kind):
+        return self.call(
+            "jellyfin", "Items", userId=user, recursive="true", includeItemTypes=kind,
+            fields="Path,OriginalTitle", isMissing="false", enableImages="false")["Items"]
+
+    def torrents(self):
+        return json.loads(self.qbt("torrents/info"))
+
+    def torrent_files(self, torrent):
+        return json.loads(self.qbt(f"torrents/files?hash={torrent['hash']}"))
+
+    def remove_torrent(self, torrent):
+        self.qbt("torrents/delete", hashes=torrent["hash"], deleteFiles="true")
+
+    def free(self):
+        return shutil.disk_usage(self.root).free
+
+
+# --- One run ---
+
+class Janitor:
+    def __init__(self, services, state, live, reserve, left):
+        self.services, self.state, self.live = services, state, live
+        self.reserve, self.left = reserve, left
+        self.data = services.root / "data"
+        self.library = self.data / "library"
+        self.wanted = state.setdefault("wanted", {})
+        self.asked = state.setdefault("asked", {})
+        self.notes = []
+
+    def act(self, text):
+        print(text if self.live else f"DRY RUN, would: {text}")
+
+    def on_disk(self, path):
+        """Path seen by a container (/media is the library, /data all) on the Pi."""
+        for prefix, base in (("/media/", self.library), ("/data/", self.data)):
+            if path.startswith(prefix):
+                return base / path[len(prefix):]
+        raise ValueError(f"unexpected path {path}")
+
+    def run(self):
+        self.read()
+        units = self.finished()
+        self.want_next()
+        self.clean(units)
+        self.fetch()
+        # Same notes at every run: logged when they change.
+        if self.notes != self.state.get("notes", []):
+            print("\n".join(self.notes) or "Nothing left to explain.")
+            self.state["notes"] = self.notes
+
+    def read(self):
+        s = self.services
+        user = s.user_id()
+        self.series = {i["Id"]: i for i in s.items(user, "Series")}
+        self.movies = s.items(user, "Movie")
+        episodes = s.items(user, "Episode")
+        self.favourite_seasons = {
+            i["Id"] for i in s.items(user, "Season") if i["UserData"]["IsFavorite"]}
+        self.playing = set()
+        for session in s.call("jellyfin", "Sessions"):
+            item = session.get("NowPlayingItem") or {}
+            self.playing |= {item.get("Id"), item.get("SeasonId")} - {None}
+        self.sonarr = {self.on_disk(i["path"]): i for i in s.call("sonarr", "series")}
+        self.radarr = {self.on_disk(i["path"]): i for i in s.call("radarr", "movie")}
+        self.torrents = s.torrents()
+
+        self.paths = {self.on_disk(i["Path"]) for i in [*episodes, *self.movies]}
+        self.seasons = {}
+        for e in episodes:
+            if e.get("ParentIndexNumber") != 0:  # specials: never touched
+                self.seasons.setdefault((e["SeriesId"], e.get("ParentIndexNumber")), []).append(e)
+        self.known = {}  # Sonarr's episodes, by series folder
+        for series_id in {series_id for series_id, _ in self.seasons}:
+            folder = self.on_disk(self.series[series_id]["Path"])
+            if folder in self.sonarr:
+                self.known[folder] = s.call("sonarr", "episode", seriesId=self.sonarr[folder]["id"])
+
+    def finished(self):
+        """What is watched: [{name, files, season or movie}]. Fills self.ending."""
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        units, self.ending = [], []
+        for (series_id, number), episodes in sorted(self.seasons.items(), key=str):
+            series = self.series[series_id]
+            folder = self.on_disk(series["Path"])
+            name = f"{series['Name']} season {number}"
+            known = [e for e in self.known.get(folder, []) if e["seasonNumber"] == number]
+            left, reason = season_state(episodes, known, now)
+            watched = sum(e["UserData"]["Played"] for e in episodes)
+            if reason:
+                if watched == len(episodes):
+                    self.notes.append(f"Kept {name}: {reason}.")
+                continue
+            if left <= self.left and watched:
+                self.ending.append((series, folder, number, now))
+            if left:
+                continue
+            if series["UserData"]["IsFavorite"] or episodes[0].get("SeasonId") in self.favourite_seasons:
+                self.notes.append(f"Kept {name}: favourite.")
+            elif self.playing & {e["Id"] for e in episodes} or episodes[0].get("SeasonId") in self.playing:
+                self.notes.append(f"Kept {name}: playing.")
+            else:
+                units.append({"name": name, "files": [self.on_disk(e["Path"]) for e in episodes],
+                              "folder": folder, "season": number})
+        for movie in self.movies:
+            if not movie["UserData"]["Played"]:
+                continue
+            if movie["UserData"]["IsFavorite"]:
+                self.notes.append(f"Kept {movie['Name']}: favourite.")
+            elif movie["Id"] in self.playing:
+                self.notes.append(f"Kept {movie['Name']}: playing.")
+            else:
+                file = self.on_disk(movie["Path"])
+                units.append({"name": movie["Name"], "files": [file], "folder": file.parent})
+        return units
+
+    def clean(self, units):
+        if not units:
+            return
+        torrents = []
+        for t in self.torrents:
+            done = t["progress"] == 1
+            base = self.on_disk((t["save_path"] if done else t.get("download_path") or t["save_path"]) + "/")
+            files = [base / f["name"] for f in self.services.torrent_files(t)]
+            torrents.append({**t, "done": done, "inodes": {
+                f.stat().st_ino for f in files
+                if f.suffix.lower() in VIDEO and not re.search(r"\bsample\b", f.name, re.I) and f.is_file()}})
+        in_torrents = set().union(*(t["inodes"] for t in torrents))
+
+        inodes, by_name = {}, {}
+        for unit in units:
+            reason = self.doubt(unit, in_torrents)
+            if reason:
+                self.notes.append(f"Kept {unit['name']}: {reason}.")
+            else:
+                inodes[unit["name"]] = {f.stat().st_ino for f in unit["files"]}
+                by_name[unit["name"]] = unit
+        going, kept = split_removable(inodes, torrents)
+        self.notes += [f"Kept {name}: {reason}." for name, reason in kept.items()]
+
+        for name in going:
+            unit = by_name[name]
+            size = sum(f.stat().st_size for f in unit["files"]) / GB
+            self.act(f"delete {name} ({len(unit['files'])} files, {size:.1f} GB)")
+            if self.live:
+                self.forget(unit)
+        # Torrents before the library: Sonarr would import them again.
+        gone = set().union(*going.values())
+        for t in torrents:
+            if t["inodes"] & gone:
+                self.act(f"remove the torrent {t['name']}")
+                if self.live:
+                    self.services.remove_torrent(t)
+        if self.live:
+            for name in going:
+                self.delete(by_name[name])
+
+    def doubt(self, unit, in_torrents):
+        """Why the files on the key are not what the services describe."""
+        for file in unit["files"]:
+            if self.library.resolve() not in file.resolve().parents or not file.is_file():
+                return f"{file.name} is not in the library"
+            if file.stat().st_nlink > 1 and file.stat().st_ino not in in_torrents:
+                return f"{file.name} has a copy that qBittorrent does not know"
+        for folder in {f.parent for f in unit["files"]}:
+            for file in folder.iterdir():
+                if file.suffix.lower() in VIDEO and file not in self.paths:
+                    return f"Jellyfin does not know {file.name}"
+        return None
+
+    def forget(self, unit):
+        """Sonarr and Radarr must not download it again."""
+        call = self.services.call
+        if "season" not in unit:
+            if unit["folder"] in self.radarr:
+                call("radarr", f"movie/{self.radarr[unit['folder']]['id']}", "DELETE",
+                     deleteFiles="false", addImportExclusion="false")
+            return
+        series = call("sonarr", f"series/{self.sonarr[unit['folder']]['id']}")
+        for season in series["seasons"]:
+            if season["seasonNumber"] == unit["season"]:
+                season["monitored"] = False
+        call("sonarr", f"series/{series['id']}", "PUT", series)
+        call("sonarr", "episode/monitor", "PUT", {"monitored": False, "episodeIds": [
+            e["id"] for e in self.known[unit["folder"]] if e["seasonNumber"] == unit["season"]]})
+
+    def delete(self, unit):
+        for file in unit["files"]:
+            for other in list(file.parent.iterdir()):  # the video, its subtitles, its .nfo
+                if other.is_file() and (other == file or other.name.startswith((f"{file.stem}.", f"{file.stem}-"))):
+                    other.unlink()
+        for folder in sorted({f.parent for f in unit["files"]} | {unit["folder"]}, reverse=True):
+            if folder.parent != self.library and folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+        if "season" in unit:
+            self.services.call("sonarr", "command", "POST", {
+                "name": "RescanSeries", "seriesId": self.sonarr[unit["folder"]]["id"]})
+            # Seen: not wanted again, even if the season before is kept.
+            self.asked[self.key(unit["folder"], unit["season"])] = int(time.time())
+
+    def key(self, folder, number):
+        return f"{self.sonarr[folder]['tvdbId']}:{number}"
+
+    def want_next(self):
+        """Remembers the next season: the current one may be deleted before it fits."""
+        for series, folder, number, now in self.ending:
+            following = [e for e in self.known[folder] if e["seasonNumber"] == number + 1]
+            key = self.key(folder, number + 1)
+            if (
+                following
+                and all(e.get("airDateUtc") and e["airDateUtc"] <= now for e in following)
+                and not any(e["hasFile"] for e in following)
+                and key not in self.asked
+                and key not in self.wanted
+            ):
+                self.wanted[key] = {"name": f"{series['Name']} season {number + 1}",
+                                    "titles": [series["Name"], series.get("OriginalTitle")]}
+
+    def fetch(self):
+        call = self.services.call
+        by_tvdb = {s["tvdbId"]: s for s in self.sonarr.values()}
+        waiting = sum(t["amount_left"] for t in self.torrents if t["progress"] < 1)
+        room = self.services.free() - waiting - self.reserve
+        for key, want in list(self.wanted.items()):
+            tvdb, number = map(int, key.split(":"))
+            series = by_tvdb.get(tvdb)
+            if series is None or self.present(series, number):
+                del self.wanted[key]  # removed from Sonarr, or got by hand
+                continue
+            if want.get("need", 0) > room or want.get("after", 0) > time.time():
+                self.notes.append(want["why"])
+                continue
+            want["after"] = time.time() + RETRY
+            titles = [*want["titles"], series["title"], *(a["title"] for a in series["alternateTitles"])]
+            best, need = pick_release(
+                call("sonarr", "release", seriesId=series["id"], seasonNumber=number),
+                series["id"], titles, series["year"], number, room)
+            want.pop("need", None)
+            if best:
+                text = f"download {want['name']}: {best['title']} ({best['size'] / GB:.1f} GB)"
+                self.act(text)
+                want["why"] = f"Next: {text}."
+                if self.live:
+                    call("sonarr", "release", "POST", {
+                        "guid": best["guid"], "indexerId": best["indexerId"], "seriesId": series["id"]})
+                    self.asked[key] = int(time.time())
+                    del self.wanted[key]
+                room -= best["size"]
+            elif need:
+                want.update(need=need, after=0)
+                want["why"] = (f"No room for {want['name']}: {need / GB:.1f} GB needed, "
+                               f"{self.reserve / GB:.0f} GB kept free.")
+                self.notes.append(want["why"])
+            else:
+                want["why"] = f"No MULTI VFF 1080p pack for {want['name']}: searched every {RETRY // 3600} h."
+                self.notes.append(want["why"])
+
+    def present(self, series, number):
+        call = self.services.call
+        episodes = call("sonarr", "episode", seriesId=series["id"], seasonNumber=number)
+        queue = call("sonarr", "queue/details", seriesId=series["id"])
+        return any(e["hasFile"] for e in episodes) or any(q.get("seasonNumber") == number for q in queue)
+
+
+def main():
+    env = os.environ
+    state_file = Path(env["STATE_DIRECTORY"]) / "state.json"
+    before = state_file.read_text() if state_file.exists() else "{}"
+    state = json.loads(before)
+    try:
+        Janitor(Services(env), state, env.get("LIVE") == "true",
+                float(env.get("RESERVE_GB", 5)) * GB, int(env.get("LEFT", 2))).run()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # The stack may be starting: the next run tries again.
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    finally:
+        after = json.dumps(state, ensure_ascii=False, indent=1)
+        if after != before:  # spares the SD card
+            draft = state_file.with_suffix(".tmp")
+            draft.write_text(after)
+            draft.replace(state_file)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -227,3 +227,6 @@
     loop_var: media_app
     label: "{{ media_app.name }}"
   when: not ansible_check_mode
+
+- name: Clean up what was watched
+  ansible.builtin.include_tasks: janitor.yml

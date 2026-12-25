@@ -1,0 +1,39 @@
+---
+# Deletes what was watched, fetches the next season (files/media-janitor).
+# Needs an API key of Jellyfin: without it, the timer is off.
+
+- name: Janitor script
+  ansible.builtin.copy:
+    src: media-janitor
+    dest: /usr/local/bin/media-janitor
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Janitor settings
+  ansible.builtin.template:
+    src: janitor.env.j2
+    dest: "{{ media_dir }}/janitor.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true   # holds the Jellyfin key
+
+- name: Janitor units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - media-janitor.service
+    - media-janitor.timer
+
+- name: Janitor timer
+  ansible.builtin.systemd_service:
+    name: media-janitor.timer
+    enabled: "{{ jellyfin_api_key | length > 0 }}"
+    state: "{{ 'started' if jellyfin_api_key | length > 0 else 'stopped' }}"
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"   # units not written yet in --check

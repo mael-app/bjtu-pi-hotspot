@@ -28,7 +28,7 @@ University --> [eth0  Raspberry Pi  eth1] --> TP-Link --> devices
 4. Plug eth0 into the university network and eth1 (USB adapter) into the TP-Link, boot the Pi, and connect the laptop to the TP-Link wifi. The Pi is at `192.168.50.1`. There is no Internet yet (portal not passed): turn off any VPN on the laptop.
 5. `cp .env.example .env`, then fill in `BJTU_USERNAME` and `BJTU_PASSWORD`.
    `.env` is gitignored and holds the portal credentials. It is copied to the Pi as `/etc/bjtu-login.env` (mode 0600).
-   For the media stack, also fill in `MULLVAD_ACCOUNT` (copied to `/opt/media/mullvad_account`, mode 0600) and `C411_API_KEY`, the tracker's API key with the *Torznab/RSS (lecture)* scope only (empty: Sonarr and Radarr have no indexer).
+   For the media stack, also fill in `MULLVAD_ACCOUNT` (copied to `/opt/media/mullvad_account`, mode 0600) and `C411_API_KEY`, the tracker's API key with the *Torznab/RSS (lecture)* scope only (empty: Sonarr and Radarr have no indexer). `JELLYFIN_API_KEY` comes later, see [Automatic cleanup](#automatic-cleanup).
 6. `inventory/hosts.yml` already targets `192.168.50.1`: nothing to change.
 7. First run (default SSH port 22):
    ```
@@ -91,6 +91,24 @@ Updates: Dependabot opens pull requests for new versions of Jellyfin (`roles/med
 Jellyfin is the official image with one fix in its web client: Play on a series or a season resumes the episode instead of restarting it (`roles/media/files/jellyfin/patch-resume.pl`). The CI builds the image: if a new version no longer fits the patch, its pull request fails.
 
 Set `media_enabled: false` to deploy the gateway alone.
+
+### Automatic cleanup
+
+`media-janitor` runs every 5 minutes, reads what was watched in Jellyfin and:
+
+- deletes a season once **all** its episodes are watched, and a movie as soon as it is watched: library files **and torrent**, so the space is really freed;
+- downloads the next season when 2 episodes are left to watch, if a 1080p MULTI VFF pack fits and leaves 5 GB free. Otherwise it waits for room.
+
+Worth knowing:
+
+- Jellyfin marks a video as watched at 90 %. Marking a season or a movie as watched by hand deletes it too.
+- A favourite (series, season or movie) is never deleted, nor is what is playing.
+- A season counts as finished only if its last episode is on the key and Sonarr is not looking for a missing one. A torrent with several seasons goes when all of them are watched.
+- In doubt (a file that Jellyfin or qBittorrent does not know, a service that does not answer), nothing is deleted.
+
+To turn it on: create a key in Jellyfin (*Dashboard > API Keys*), put it in `JELLYFIN_API_KEY` in `.env`, run the playbook. **Files are deleted for good.** For a dry run first, set `media_janitor_live: false` in `group_vars/all.yml`: `journalctl -u media-janitor` then shows what it would do.
+
+Tests: `python3 -m unittest discover tests`.
 
 ## Nightly schedule
 

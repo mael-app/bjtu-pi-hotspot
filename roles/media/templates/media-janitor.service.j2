@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Delete what was watched and fetch the next season
+After=media.service docker.service
+ConditionPathIsMountPoint={{ media_root }}
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ media_dir }}/janitor.env
+StateDirectory=media-janitor
+ExecStart=/usr/local/bin/media-janitor
+TimeoutStartSec=10min

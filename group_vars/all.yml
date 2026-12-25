@@ -60,6 +60,13 @@ radarr_port: 7878                # http://192.168.50.1:7878 (hotspot only)
 # Empty: Sonarr and Radarr are deployed without an indexer.
 c411_api_key: "{{ lookup('ansible.builtin.ini', 'C411_API_KEY', file=playbook_dir ~ '/.env', type='properties', default='') }}"
 c411_url: https://c411.org
+# API key of Jellyfin (Dashboard > API Keys), in .env. Empty: no automatic cleanup.
+jellyfin_api_key: "{{ lookup('ansible.builtin.ini', 'JELLYFIN_API_KEY', file=playbook_dir ~ '/.env', type='properties', default='') }}"
+# Automatic cleanup: deletes watched seasons and movies, fetches the next season
+media_janitor_live: true         # false: only logs what it would do (journalctl -u media-janitor)
+media_janitor_episodes_left: 2   # episodes left to watch when the next season is fetched
+media_janitor_reserve_gb: 5      # always kept free on the key
+media_janitor_user: ""           # Jellyfin user to follow, needed if there are several
 # Names without a port (nginx on lan_ip:80, hotspot only)
 media_web:
   - { name: jellyfin.lan, port: "{{ jellyfin_port }}" }

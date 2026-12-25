@@ -28,7 +28,7 @@
 4. eth0 接校园网，eth1（USB 网卡）接 TP-Link，启动树莓派，电脑连上 TP-Link 的 Wi-Fi。树莓派地址为 `192.168.50.1`。此时还没有外网（尚未通过认证）：请先关闭电脑上的 VPN。
 5. `cp .env.example .env`，然后填写 `BJTU_USERNAME` 和 `BJTU_PASSWORD`。
    `.env` 已被 git 忽略，保存校园网账号密码，会被复制到树莓派的 `/etc/bjtu-login.env`（权限 0600）。
-   如需媒体服务，还要填写 `MULLVAD_ACCOUNT`（复制到 `/opt/media/mullvad_account`，权限 0600）和 `C411_API_KEY`，即 tracker 的 API 密钥，只给 *Torznab/RSS (lecture)* 权限（留空则 Sonarr 和 Radarr 没有索引器）。
+   如需媒体服务，还要填写 `MULLVAD_ACCOUNT`（复制到 `/opt/media/mullvad_account`，权限 0600）和 `C411_API_KEY`，即 tracker 的 API 密钥，只给 *Torznab/RSS (lecture)* 权限（留空则 Sonarr 和 Radarr 没有索引器）。`JELLYFIN_API_KEY` 稍后再填，见[自动清理](#自动清理)。
 6. `inventory/hosts.yml` 已指向 `192.168.50.1`，无需修改。
 7. 第一次运行（默认 SSH 端口 22）：
    ```
@@ -91,6 +91,24 @@ Sonarr（剧集）和 Radarr（电影）在 tracker 上查找资源并交给 qBi
 Jellyfin 使用官方镜像，并对网页客户端做了一处修正：在剧集或季上点击播放时，会从上次的位置继续，而不是从头开始（`roles/media/files/jellyfin/patch-resume.pl`）。CI 会构建该镜像：如果新版本与补丁不兼容，对应的 pull request 会失败。
 
 设置 `media_enabled: false` 可只部署网关。
+
+### 自动清理
+
+`media-janitor` 每 5 分钟运行一次，从 Jellyfin 读取观看记录：
+
+- 一季的**所有**剧集都看完后删除该季，电影看完后立即删除：媒体库文件**和种子**一起删除，真正释放空间；
+- 还剩 2 集未看时下载下一季，前提是有合适的 1080p MULTI VFF 整季包，并且下载后仍有 5 GB 可用空间；否则等待空间释放。
+
+注意：
+
+- 播放到 90 % 时 Jellyfin 就标记为已看。手动把一季或一部电影标记为已看，也会将其删除。
+- 收藏的剧集、季或电影，以及正在播放的内容，不会被删除。
+- 只有最后一集在 U 盘上，并且 Sonarr 没有在寻找缺失的剧集时，一季才算看完。包含多季的种子要等所有季都看完才删除。
+- 有疑问时（Jellyfin 或 qBittorrent 不认识的文件、没有响应的服务）不删除任何内容。
+
+启用方法：在 Jellyfin 中创建密钥（*控制台 > API 密钥*），填入 `.env` 的 `JELLYFIN_API_KEY`，再运行 playbook。**文件会被永久删除。**如需先试运行，在 `group_vars/all.yml` 中设置 `media_janitor_live: false`，然后用 `journalctl -u media-janitor` 查看它会做什么。
+
+测试：`python3 -m unittest discover tests`。
 
 ## 夜间计划
 

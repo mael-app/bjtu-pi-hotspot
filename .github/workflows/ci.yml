@@ -33,6 +33,9 @@ jobs:
       - name: ansible-lint
         run: ansible-lint
 
+      - name: Tests
+        run: python3 -m unittest discover tests
+
       - name: shellcheck
         run: |
           shellcheck roles/bjtu_login/files/bjtu-login \
