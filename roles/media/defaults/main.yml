@@ -44,7 +44,10 @@ media_qbt_settings:
   - { section: BitTorrent, option: 'Session\DefaultSavePath', value: /data/torrents/ }
   - { section: BitTorrent, option: 'Session\TempPathEnabled', value: "true" }
   - { section: BitTorrent, option: 'Session\TempPath', value: /data/torrents/incomplete/ }
-  # Idle torrents do not count in the queue limits: every torrent keeps seeding.
+  # No limit on seeding torrents (the default keeps 5 active, the others wait);
+  # downloads still take turns, idle ones not counted.
+  - { section: BitTorrent, option: 'Session\MaxActiveTorrents', value: "-1" }
+  - { section: BitTorrent, option: 'Session\MaxActiveUploads', value: "-1" }
   - { section: BitTorrent, option: 'Session\IgnoreSlowTorrentsForQueueing', value: "true" }
   # Automatic mode: a torrent of category "tv" goes to /data/torrents/tv.
   - { section: BitTorrent, option: 'Session\DisableAutoTMMByDefault', value: "false" }
