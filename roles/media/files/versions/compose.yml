@@ -5,7 +5,7 @@
 # From Docker Hub: lscr.io (GHCR) pulls at ~20 KB/s from here.
 services:
   qbittorrent:
-    image: linuxserver/qbittorrent:5.3.1
+    image: linuxserver/qbittorrent:5.3.2
   sonarr:
     image: linuxserver/sonarr:4.0.20
   radarr:
